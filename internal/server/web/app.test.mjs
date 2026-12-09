@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyEvent, applyInventory, beginCommission, commissionOutcome, compactDeviceReadings, consumeNDJSON, deviceName, deviceOverview, deviceRole, deviceType, endpointName, endpointReadings, endpointState, orderedDevices, semanticTagName, submitCommission, switchAction, validCommissionCode, validDeviceName } from "./app.mjs";
+import { applyEvent, applyInventory, beginCommission, commissionOutcome, compactDeviceReadings, consumeNDJSON, deviceName, deviceOverview, deviceRole, deviceType, endpointName, endpointReadings, endpointState, orderedDevices, reconcileRemoval, semanticTagName, submitCommission, submitRemoval, switchAction, validCommissionCode, validDeviceName } from "./app.mjs";
 
 const denLight = {
   node_id: "1",
@@ -207,4 +207,51 @@ test("a stalled commission wait reaches the browser deadline", async () => {
   });
   const operation = beginCommission("35325335079", { fetchImpl, timeoutMs: 1 });
   assert.equal((await operation.result).kind, "uncertain");
+});
+
+
+test("removal sends one DELETE for the exact node ID without following redirects", async () => {
+  const id = "18446744069414584320";
+  let calls = 0;
+  const outcome = await submitRemoval(id, { fetchImpl: async (url, options) => {
+    calls++;
+    assert.equal(url, `/api/v1/devices/${id}`);
+    assert.equal(options.method, "DELETE");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.body, undefined);
+    return { status: 200, json: async () => ({ node_id: id, confirmed_at: "2026-11-24T00:00:00Z" }) };
+  } });
+  assert.equal(outcome.kind, "confirming");
+  assert.equal(calls, 1);
+});
+
+test("removal distinguishes definite errors from uncertainty and does not retry", async () => {
+  for (const [status, kind] of [[404, "confirming"], [409, "error"], [503, "error"], [504, "uncertain"]]) {
+    const result = await submitRemoval("1", { fetchImpl: async () => ({ status, json: async () => ({ error: "failure" }) }) });
+    assert.equal(result.kind, kind);
+  }
+  let calls = 0;
+  const timedOut = await submitRemoval("1", { timeoutMs: 1, fetchImpl: (_, { signal }) => new Promise((_, reject) => {
+    calls++;
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }) });
+  assert.equal(timedOut.kind, "uncertain");
+  assert.match(timedOut.message, /check the device list before trying again/i);
+  assert.equal(calls, 1);
+});
+
+test("live removal or a fresh snapshot settles an in-flight or uncertain removal", () => {
+  const inventory = (ready, devices) => applyInventory({}, { ready, connection: { state: "connected" }, devices });
+  for (const kind of ["pending", "confirming", "uncertain"]) {
+    const operation = { kind, device: denLight };
+    const ready = inventory(true, [denLight, { node_id: "2" }]);
+    const stale = inventory(false, []);
+    assert.equal(reconcileRemoval(operation, ready), operation);
+    assert.equal(reconcileRemoval(operation, stale), operation);
+    const result = applyEvent(ready, { type: "node_removed", data: { node_id: denLight.node_id } });
+    assert.deepEqual(result.inventory.devices, [{ node_id: "2" }]);
+    assert.equal(reconcileRemoval(operation, result).kind, "success");
+    assert.equal(reconcileRemoval(operation, inventory(true, [])).kind, "success");
+  }
 });

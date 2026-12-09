@@ -6,7 +6,8 @@ the connection, discover and commission shared devices, inspect their capabiliti
 set and confirm on/off state, write Matter labels, and watch live events.
 The browser page shows device-specific state and controls supported by each
 endpoint's advertised Matter commands, updating as Matter Server sends changes.
-It can also add an already-networked Matter device using a fresh sharing code.
+It can also add an already-networked Matter device using a fresh sharing code,
+or [remove a device from this controller](docs/how-to/remove-device.md).
 
 See the [implementation plan](PLAN.md) for the agreed direction, proposed
 commands, and milestones toward controlling the first light.

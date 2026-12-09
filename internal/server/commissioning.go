@@ -39,7 +39,7 @@ func addCommissioningRoutes(mux *http.ServeMux, o options, logger *slog.Logger) 
 	mux.HandleFunc("POST "+api.CommissionPath, func(w http.ResponseWriter, r *http.Request) {
 		ctx, span := requestSpan(r, o, "commission-device", api.CommissionPath)
 		defer span.End()
-		if !sameOriginCommissionRequest(r) {
+		if !sameOriginRequest(r) {
 			const message = "cross-origin commissioning request rejected"
 			span.SetAttributes(attribute.Int("http.response.status_code", http.StatusForbidden))
 			span.SetStatus(codes.Error, message)
@@ -74,9 +74,9 @@ func addCommissioningRoutes(mux *http.ServeMux, o options, logger *slog.Logger) 
 	})
 }
 
-// Browsers supply Origin on JSON POSTs. Requests without it remain available to
+// Browsers supply Origin on cross-origin requests that mutate state. Requests without it remain available to
 // non-browser clients such as the CLI; their existing API contract is unchanged.
-func sameOriginCommissionRequest(r *http.Request) bool {
+func sameOriginRequest(r *http.Request) bool {
 	origins := r.Header.Values("Origin")
 	if len(origins) == 0 {
 		return true

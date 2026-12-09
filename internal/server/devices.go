@@ -27,6 +27,8 @@ func responseCode(err error) int {
 	switch {
 	case err == nil:
 		return http.StatusOK
+	case errors.Is(err, api.ErrRemovalUnknown):
+		return http.StatusGatewayTimeout
 	case errors.Is(err, api.ErrUnavailable):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, api.ErrNotFound):
@@ -37,7 +39,7 @@ func responseCode(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, api.ErrInvalidRequest):
 		return http.StatusBadRequest
-	case errors.Is(err, api.ErrUnsupported):
+	case errors.Is(err, api.ErrUnsupported), errors.Is(err, api.ErrRemovalRejected):
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, api.ErrOffline):
 		return http.StatusServiceUnavailable

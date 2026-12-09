@@ -77,7 +77,7 @@ func addActivityRoutes(mux *http.ServeMux, o options, logger *slog.Logger) {
 	mux.HandleFunc("PUT "+api.AutomationsPath+"/{file}/pause", func(w http.ResponseWriter, r *http.Request) {
 		ctx, span := requestSpan(r, o, "pause-automation", api.AutomationsPath)
 		defer span.End()
-		if !sameOriginCommissionRequest(r) {
+		if !sameOriginRequest(r) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusForbidden)

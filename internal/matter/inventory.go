@@ -288,6 +288,9 @@ func (c *Client) applyEventLocked(frame reply, publish bool) error {
 			return errors.New("invalid node removal")
 		}
 		delete(c.nodes, id)
+		if publish {
+			c.observeRemovalLocked(id, now)
+		}
 		data = struct {
 			NodeID api.NodeID `json:"node_id"`
 		}{id}

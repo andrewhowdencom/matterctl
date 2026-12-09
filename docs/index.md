@@ -13,6 +13,7 @@ write Matter labels, control on/off state, and watch live changes.
 - [View devices in a browser](how-to/view-devices-in-browser.md)
 - [Device inventory and event API reference](reference/devices.md)
 - [Share an existing Matter light](how-to/commission-device.md)
+- [Remove a device or recover after a reset](how-to/remove-device.md)
 - [Discovery and commissioning reference](reference/commissioning.md)
 - [Matter labels and power-control reference](reference/control.md)
 - [Build, configuration, and installation](../README.md)
