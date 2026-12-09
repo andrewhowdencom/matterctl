@@ -416,9 +416,22 @@ function focusCard(device, stale, lastActions, ui, sendControl) {
   const role = deviceRole(device);
   const article = element("article", `device-card role-${role}${unavailable ? " is-stale" : ""}`);
   article.dataset.nodeId = device.node_id;
+  const header = element("header", "device-header");
   const top = element("div", "card-top");
   top.append(deviceIcon(role), availabilityLabel(device, stale));
-  article.append(top, element("h3", "device-name", deviceName(device)), element("p", "device-type", deviceType(device)));
+  const heading = element("div", "device-heading");
+  const identity = element("div", "device-identity");
+  identity.append(element("h3", "device-name", deviceName(device)), element("p", "device-type", deviceType(device)));
+  const remove = element("button", "text-button remove-device", "Remove from this controller…");
+  remove.type = "button";
+  remove.setAttribute("aria-haspopup", "dialog");
+  remove.setAttribute("aria-controls", "remove-dialog");
+  remove.disabled = stale || removalPending(ui.removal);
+  remove.addEventListener("click", () => ui.confirmRemoval(device.node_id));
+  heading.append(identity, remove);
+  header.append(top, heading);
+  if (stale) header.append(element("p", "remove-device-help", "Removal requires a live connection to Matter Server."));
+  article.append(header);
 
   const list = element("div", "endpoint-list");
   const endpoints = (device.endpoints || []).filter((endpoint) => endpoint.id !== 0 ||
@@ -551,12 +564,6 @@ function focusCard(device, stale, lastActions, ui, sendControl) {
     for (const tag of endpoint.tags || []) block.append(element("p", "", `Matter tag: ${semanticTagName(tag) || `${tag.namespace}:${tag.tag}`}${tag.label ? ` (${tag.label})` : ""}`));
     details.append(block);
   }
-  const remove = element("button", "text-button remove-device", "Remove from this controller…");
-  remove.type = "button";
-  remove.disabled = stale || removalPending(ui.removal);
-  remove.addEventListener("click", () => ui.confirmRemoval(device.node_id));
-  details.append(remove);
-  if (stale) details.append(element("p", "remove-device-help", "Removal requires a live connection to Matter Server."));
   article.append(details, element("p", "device-id", `Node ${device.node_id}`));
   return article;
 }

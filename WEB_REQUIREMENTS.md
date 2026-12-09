@@ -112,8 +112,9 @@ upstream rejection, and Matter Server unavailability have distinct feedback.
 
 ## Remove from this controller
 
-From the selected node’s **Device details**, allow removal when Matter Server is
-live, including for an offline device. Confirm the name and node ID and warn
+Place **Remove from this controller…** in the selected device’s header, separate
+from endpoint controls and technical details. Allow removal when Matter Server
+is live, including for an offline device. Confirm the name and node ID and warn
 about the whole bridge when appropriate. Keep the row until a live removal
 event or fresh inventory confirms it is gone. Offer **Add device** after
 confirmation, and prompt users to check inventory before retrying an uncertain
