@@ -1,7 +1,7 @@
 # matterctl architecture
 
 matterctl is a service with a CLI client and a browser device list with
-network-only commissioning.
+network-only commissioning and removal.
 The service owns one persistent OHF Matter Server WebSocket connection. CLI
 commands use the HTTP API, including when the CLI runs on the same host.
 
@@ -177,6 +177,21 @@ details discarded. HTTP commission bodies require JSON and reject unknown fields
 The HTTP client rejects redirects to avoid forwarding or replaying request bodies.
 The commission endpoint rejects a browser request whose Origin differs from
 its scheme and Host. Requests without Origin remain available to CLI clients.
+
+## Device removal
+
+`DELETE /api/v1/devices/{node_id}` selects exactly one node in synchronized
+inventory. The adapter sends one `remove_node` on the same session and waits up
+to one minute for confirmation through `node_removed`. The reply doesn't say
+whether Matter Server contacted the device or just removed its local record.
+The adapter never edits inventory on acknowledgement or replays the operation.
+A lost reply or missing event can leave the outcome unknown. The normal event
+path updates browser inventory, history, and automation state.
+
+The CLI resolves a node ID or exact node label before confirmation, then sends
+only the ID. The browser sends the selected ID after an explicit confirmation;
+like commissioning, the endpoint rejects a foreign Origin but trusts LAN
+clients. Neither client changes or rebinds automation rules.
 
 ## Observability
 

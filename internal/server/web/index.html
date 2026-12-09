@@ -73,6 +73,10 @@
           </div>
         </div>
         <div id="notice" class="notice" hidden role="status"></div>
+        <div id="removal-status" class="removal-status" hidden>
+          <span id="removal-message" role="status" tabindex="-1"></span>
+          <button id="removal-add" class="text-button" type="button" aria-controls="commission-panel" hidden>Add device</button>
+        </div>
         <div id="devices" class="device-grid" aria-live="polite" aria-busy="true">
           <div class="empty-state loading-state">
             <span class="loading-pulse" aria-hidden="true"></span>
@@ -81,6 +85,21 @@
         </div>
       </section>
     </main>
+
+    <dialog id="remove-dialog" class="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-target remove-scope remove-automation">
+      <form id="remove-form">
+        <h2 id="remove-title">Remove from this controller?</h2>
+        <p id="remove-target" class="remove-target"></p>
+        <p id="remove-bridge" class="remove-warning" hidden>This removes the whole bridge and all devices it exposes to this controller.</p>
+        <p id="remove-scope">If the device can’t be reached, only this controller’s record is removed. This doesn’t factory-reset the device or remove it from Google Home.</p>
+        <p id="remove-automation">Automations that use this device may stop. Re-adding it won’t reconnect them automatically.</p>
+        <p id="remove-unavailable" role="status" hidden></p>
+        <div class="remove-actions">
+          <button id="remove-cancel" class="text-button" type="button" autofocus>Cancel</button>
+          <button id="remove-confirm" class="primary-button danger-button" type="submit">Remove from this controller</button>
+        </div>
+      </form>
+    </dialog>
 
     <footer class="site-footer">
       <span>matterctl</span>

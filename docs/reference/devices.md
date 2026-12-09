@@ -5,6 +5,7 @@
 ```text
 matterctl device list [--output text|json]
 matterctl device inspect <target> [--verbose] [--output text|json]
+matterctl device remove <node-id-or-label> [--skip-confirmation] [--output text|json]
 matterctl event watch [--device <target>] [--output text|json]
 ```
 
@@ -14,7 +15,7 @@ value. Matter labels are exact and case-sensitive.
 Numeric targets select node IDs. A name matching several node or endpoint targets
 is ambiguous; the error lists candidates.
 Inspecting an endpoint label returns its containing node and all endpoints.
-These commands do not change devices or commission new ones.
+The inspection, list, and watch commands do not change devices.
 
 `device list` reads the synchronized service cache. It reports connection state,
 readiness, the last inventory update time, and each endpoint's advertised device
@@ -32,6 +33,13 @@ upstream has disconnected, listing prints the stale diagnostic snapshot and
 exits nonzero; inspection fails. Connection readiness does not guarantee device
 reachability or delivery of every event. `server info` separately checks current
 upstream responsiveness with a round trip.
+
+`device remove` accepts one decimal node ID or an exact, case-sensitive **node**
+label, not an endpoint label. Ambiguous labels are rejected even with
+`--skip-confirmation`. Interactive text mode prints the resolved device name
+and ID and defaults to no. Noninteractive or JSON output requires the literal
+`--skip-confirmation` flag. JSON success returns the same result as the API.
+An unconfirmed outcome exits nonzero; check `device list` before retrying.
 
 ## Inventory HTTP API
 
@@ -107,6 +115,28 @@ curl --get --data-urlencode 'target=Couch lamp' \
 
 All inventory responses use JSON and `Cache-Control: no-store`.
 
+### DELETE /api/v1/devices/{node_id}
+
+Removes one Matter node by decimal ID; no request body is needed. The device
+may be offline, but inventory must be synchronized. Success is HTTP 200 with
+`node_id` (string) and `confirmed_at` (UTC timestamp of the upstream removal
+event). Success means the controller no longer lists the node, not that it
+reached the device or verified removal of credentials on the device.
+
+| HTTP status | Meaning |
+| --- | --- |
+| 400 | Invalid node ID |
+| 403 | Cross-origin browser request rejected |
+| 404 | Node is already absent or not known |
+| 409 | Another removal of this node is already in progress |
+| 422 | Matter Server did not accept the removal command |
+| 503 | Matter Server is unavailable or still synchronizing before the request |
+| 504 | Removal couldn't be confirmed; check inventory before trying again |
+
+Matterctl waits up to one minute. Losing the response or canceling the wait
+does not cancel the remote operation. Requests are never retried automatically.
+This is a trusted-LAN API: the browser's confirmation is not authentication.
+
 ## Event stream
 
 ### GET /api/v1/events?device=TARGET
@@ -125,7 +155,7 @@ service-side `observed_at`, optional string `node_id`, and `data`:
 | `inventory` | Initial or replacement snapshot, filtered when requested |
 | `connection` | Upstream connection state and inventory readiness |
 | `node_added`, `node_updated` | Projected device object |
-| `node_removed` | String node ID |
+| `node_removed` | Object with a string `node_id` |
 | `attribute_updated` | Attribute path, standard name when known, updated projected device, and optional decoded `state` |
 | `endpoint_added`, `endpoint_removed` | Endpoint ID and updated projected device |
 | `node_event` | Endpoint/cluster/event IDs, cluster name, node label and product when known, standard event name when known, counter/timestamp strings, timestamp type, priority, and selected Switch event fields |

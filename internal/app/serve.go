@@ -60,5 +60,5 @@ func Serve(ctx context.Context, httpAddress, matterURL, automationDirectory, his
 		stopHistory()
 		<-historyDone
 	}()
-	return server.Run(ctx, httpAddress, logger, server.WithMatter(upstream), server.WithDevices(upstream), server.WithCommissioning(upstream), server.WithPower(upstream), server.WithLight(upstream), server.WithLabels(upstream), server.WithHistory(recorder), server.WithAutomations(manager))
+	return server.Run(ctx, httpAddress, logger, server.WithMatter(upstream), server.WithDevices(upstream), server.WithRemoval(upstream), server.WithCommissioning(upstream), server.WithPower(upstream), server.WithLight(upstream), server.WithLabels(upstream), server.WithHistory(recorder), server.WithAutomations(manager))
 }

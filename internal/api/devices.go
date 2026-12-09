@@ -30,12 +30,20 @@ func (id *NodeID) UnmarshalJSON(data []byte) error {
 			return errors.New("invalid node ID")
 		}
 	}
+	parsed, err := ParseNodeID(value)
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
+func ParseNodeID(value string) (NodeID, error) {
 	number, err := strconv.ParseUint(value, 10, 64)
 	if err != nil {
-		return errors.New("invalid node ID")
+		return "", errors.New("invalid node ID")
 	}
-	*id = NodeID(strconv.FormatUint(number, 10))
-	return nil
+	return NodeID(strconv.FormatUint(number, 10)), nil
 }
 
 type Inventory struct {

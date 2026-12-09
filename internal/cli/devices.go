@@ -26,8 +26,8 @@ func configuredClient(config *viper.Viper) (*client.Client, string, error) {
 }
 
 func deviceCommand(config *viper.Viper) *cobra.Command {
-	command := &cobra.Command{Use: "device", Short: "Discover, commission, and inspect Matter devices"}
-	command.AddCommand(discoverCommand(config), commissionCommand(config), powerCommand(config), labelCommand(config))
+	command := &cobra.Command{Use: "device", Short: "Discover, commission, inspect, and remove Matter devices"}
+	command.AddCommand(discoverCommand(config), commissionCommand(config), powerCommand(config), labelCommand(config), removeCommand(config))
 	command.AddCommand(&cobra.Command{
 		Use: "list", Short: "List devices and their endpoint capabilities", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -259,7 +259,7 @@ only on `127.0.0.1:5580` in the earlier network check.
 - `power toggle`, which requires particular care around retries and unknown
   outcomes; the first milestone uses explicit on/off operations.
 - Coverings, locks, and other friendly capability families beyond lighting.
-- Sharing onward to another controller and decommissioning.
+- Sharing onward to another controller.
 - General attribute writes, raw command invocation, bindings, ACLs, fabric
   administration, firmware, Thread diagnostics, cameras, and ICD management.
 - Fresh-device Bluetooth commissioning and Wi-Fi/Thread credential management.

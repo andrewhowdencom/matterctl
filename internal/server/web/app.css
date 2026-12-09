@@ -72,6 +72,19 @@ h2 { margin-bottom: 0; font-size: 24px; letter-spacing: -.045em; font-weight: 69
 .retry-button:hover { background: #254b32; }
 .retry-button:focus-visible { outline: 3px solid #71a682; outline-offset: 3px; }
 .notice .retry-button { margin-left: 16px; }
+.remove-device { margin-top: 12px; color: #983e31; }
+.remove-device-help { margin: 4px 8px; color: #68756c; font-size: 13px; }
+.remove-dialog { width: min(460px, calc(100% - 32px)); padding: clamp(18px, 5vw, 28px); border: 1px solid #dce1d7; border-radius: 14px; color: #202821; box-shadow: 0 16px 48px #20282133; }
+.remove-dialog::backdrop { background: #20282175; }
+.remove-dialog p { margin: 12px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.remove-target, .remove-warning { font-weight: 700; }
+.remove-warning { color: #983e31; }
+.remove-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 22px; }
+.danger-button:not(:disabled) { background: #983e31; }
+.danger-button:hover:not(:disabled) { background: #763026; }
+.removal-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 20px; padding: 14px 16px; border: 1px solid #eddab6; border-radius: 10px; background: #fff8ec; color: #755526; line-height: 1.5; }
+.removal-status[hidden] { display: none; }
+.removal-status.is-success { border-color: #d7e1d2; background: #f3f8ef; color: #315c3e; }
 .device-grid { padding-top: 24px; }
 .device-browser { display: grid; grid-template-columns: minmax(280px, .85fr) minmax(0, 1.5fr); gap: 22px; align-items: start; }
 .device-list-panel { max-height: min(720px, calc(100vh - 170px)); overflow: auto; border: 1px solid #dce1d7; border-radius: 14px; background: #fff; }

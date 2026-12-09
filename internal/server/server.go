@@ -22,6 +22,7 @@ import (
 type options struct {
 	matter        api.InfoSource
 	devices       api.DeviceSource
+	removal       api.RemovalSource
 	commissioning api.CommissioningSource
 	power         api.PowerSource
 	light         api.LightSource
@@ -34,6 +35,10 @@ type options struct {
 
 func WithDevices(source api.DeviceSource) Option {
 	return func(o *options) { o.devices = source }
+}
+
+func WithRemoval(source api.RemovalSource) Option {
+	return func(o *options) { o.removal = source }
 }
 
 func WithCommissioning(source api.CommissioningSource) Option {
@@ -128,6 +133,7 @@ func handler(logger *slog.Logger, opts ...Option) http.Handler {
 		}
 	})
 	addDeviceRoutes(mux, options, logger)
+	addRemovalRoutes(mux, options, logger)
 	addCommissioningRoutes(mux, options, logger)
 	addPowerRoutes(mux, options, logger)
 	addLightRoutes(mux, options, logger)

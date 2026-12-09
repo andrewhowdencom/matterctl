@@ -100,6 +100,49 @@ export function beginCommission(code, { name = "", fetchImpl = fetch, timeoutMs 
   return { result, stop: () => { clearTimeout(timer); controller.abort(); } };
 }
 
+const removalUncertain = { kind: "uncertain", message: "Couldn’t confirm removal. Check the device list before trying again." };
+
+export async function submitRemoval(nodeID, { fetchImpl = fetch, timeoutMs = 70000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(`/api/v1/devices/${encodeURIComponent(nodeID)}`, {
+      method: "DELETE", credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal,
+    });
+    const data = await response.json();
+    if (response.status === 200 && data?.node_id === nodeID && typeof data.confirmed_at === "string") {
+      return { kind: "confirming", message: "Removal confirmed. Updating the device list…" };
+    }
+    if (typeof data?.error === "string") {
+      switch (response.status) {
+        case 404: return { kind: "confirming", message: "This node is already absent from Matter Server. Updating the device list…" };
+        case 409: return { kind: "error", message: "Removal is already in progress. Check the device list before trying again." };
+        case 503: return { kind: "error", message: "Matter Server is unavailable or synchronizing. Wait for the connection to recover." };
+        case 400:
+        case 403:
+        case 422: return { kind: "error", message: "The removal request was rejected." };
+      }
+    }
+  } catch {
+    // Losing the HTTP response does not cancel the controller operation.
+  } finally {
+    clearTimeout(timer);
+  }
+  return removalUncertain;
+}
+
+function removalPending(removal) {
+  return removal?.kind === "pending" || removal?.kind === "confirming";
+}
+
+export function reconcileRemoval(removal, state) {
+  if ((removalPending(removal) || removal?.kind === "uncertain") && state.status === "ready" &&
+      state.inventory?.devices && !state.inventory.devices.some((device) => device.node_id === removal.device.node_id)) {
+    return { ...removal, kind: "success", message: `${deviceName(removal.device)} is no longer on this controller. Use a fresh sharing code to add it back.` };
+  }
+  return removal;
+}
+
 export function applyInventory(state, inventory) {
   const nodes = new Set((inventory.devices || []).map((device) => device.node_id));
   return {
@@ -508,6 +551,12 @@ function focusCard(device, stale, lastActions, ui, sendControl) {
     for (const tag of endpoint.tags || []) block.append(element("p", "", `Matter tag: ${semanticTagName(tag) || `${tag.namespace}:${tag.tag}`}${tag.label ? ` (${tag.label})` : ""}`));
     details.append(block);
   }
+  const remove = element("button", "text-button remove-device", "Remove from this controller…");
+  remove.type = "button";
+  remove.disabled = stale || removalPending(ui.removal);
+  remove.addEventListener("click", () => ui.confirmRemoval(device.node_id));
+  details.append(remove);
+  if (stale) details.append(element("p", "remove-device-help", "Removal requires a live connection to Matter Server."));
   article.append(details, element("p", "device-id", `Node ${device.node_id}`));
   return article;
 }
@@ -551,6 +600,13 @@ function matterColor(endpoint) {
     return Math.round(255 * (1 - s * Math.max(Math.min(k - 3, 9 - k, 1), -1)));
   };
   return `#${[f(0), f(8), f(4)].map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function selectNode(ui, nodeID) {
+  ui.selectedNodeID = nodeID;
+  const url = new URL(window.location.href);
+  if (nodeID) url.searchParams.set("device", nodeID); else url.searchParams.delete("device");
+  window.history.replaceState(null, "", url);
 }
 
 function render(state, ui, sendControl) {
@@ -598,10 +654,7 @@ function render(state, ui, sendControl) {
     listPanel.setAttribute("aria-label", "Devices");
     const list = element("div", "device-list");
     const setSelection = (nodeID, focusTarget) => {
-      ui.selectedNodeID = nodeID;
-      const url = new URL(window.location.href);
-      if (nodeID) url.searchParams.set("device", nodeID); else url.searchParams.delete("device");
-      window.history.replaceState(null, "", url);
+      selectNode(ui, nodeID);
       render(state, ui, sendControl);
       queueMicrotask(() => document.querySelector(focusTarget)?.focus());
     };
@@ -649,6 +702,81 @@ async function start() {
   const closeButton = document.querySelector("#commission-close");
   const revealButton = document.querySelector("#commission-reveal");
   const status = document.querySelector("#commission-status");
+  const removeDialog = document.querySelector("#remove-dialog");
+  const removeForm = document.querySelector("#remove-form");
+  const removeCancel = document.querySelector("#remove-cancel");
+  const removeConfirm = document.querySelector("#remove-confirm");
+  const removeTarget = document.querySelector("#remove-target");
+  const removeBridge = document.querySelector("#remove-bridge");
+  const removeUnavailable = document.querySelector("#remove-unavailable");
+  const removalStatus = document.querySelector("#removal-status");
+  const removalMessage = document.querySelector("#removal-message");
+  const removalAdd = document.querySelector("#removal-add");
+  let removeTargetID = null;
+
+  const liveDevice = (nodeID) => state.inventory?.devices?.find((device) => device.node_id === nodeID);
+
+  function updateRemovalDialog() {
+    const device = liveDevice(removeTargetID);
+    if (device) {
+      const target = `${deviceName(device)} · Node ${device.node_id} · ${device.available === false ? "Offline" : "Available"}`;
+      if (removeTarget.textContent !== target) removeTarget.textContent = target;
+      removeBridge.hidden = !device.is_bridge;
+      removeDialog.setAttribute("aria-describedby", `remove-target${device.is_bridge ? " remove-bridge" : ""} remove-scope remove-automation`);
+    }
+    const notice = state.status !== "ready" ? "Wait for Matter Server to reconnect before removing a device."
+      : !device ? "This node is no longer in the device list." : "";
+    removeConfirm.disabled = Boolean(notice);
+    removeUnavailable.hidden = !notice;
+    if (removeUnavailable.textContent !== notice) removeUnavailable.textContent = notice;
+  }
+
+  ui.confirmRemoval = (nodeID) => {
+    if (state.status !== "ready" || removalPending(ui.removal) || !liveDevice(nodeID)) return;
+    removeTargetID = nodeID;
+    updateRemovalDialog();
+    removeDialog.showModal();
+    removeCancel.focus();
+  };
+  removeCancel.addEventListener("click", () => removeDialog.close());
+  removeDialog.addEventListener("close", () => {
+    const nodeID = removeTargetID;
+    removeTargetID = null;
+    if (nodeID && ui.selectedNodeID === nodeID) {
+      // The selected card may have been rerendered while the dialog was open.
+      (document.querySelector(".device-focus-panel .remove-device:not(:disabled)") ||
+        document.querySelector(".device-focus-title") || addButton).focus();
+    }
+  });
+  removalAdd.addEventListener("click", () => {
+    addButton.click();
+    panel.scrollIntoView({ block: "nearest" });
+  });
+  removeForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const device = liveDevice(removeTargetID);
+    if (!device || state.status !== "ready" || removalPending(ui.removal)) return;
+    const operation = { device, kind: "pending", message: `Removing ${deviceName(device)} from this controller…` };
+    ui.removal = operation;
+    removeTargetID = null;
+    removeDialog.close();
+    renderAll();
+    removalMessage.focus();
+    const outcome = await submitRemoval(device.node_id);
+    if (ui.removal !== operation) return;
+    const completed = { ...operation, ...outcome };
+    ui.removal = completed;
+    renderAll();
+    if (outcome.kind === "confirming" && ui.removal === completed) {
+      // Normally the stream wins. Use a fresh inventory if the HTTP response
+      // arrives first, but don't apply it over newer stream state.
+      const before = state;
+      const inventory = await readInventory(AbortSignal.timeout(5000)).catch(() => null);
+      if (inventory?.ready && state === before) state = applyInventory(state, inventory);
+      if (ui.removal === completed) ui.removal = { ...completed, ...removalUncertain };
+      renderAll();
+    }
+  });
 
   async function sendControl(device, endpoint, kind, parameters) {
     const key = `${device.node_id}/${endpoint.id}`;
@@ -677,6 +805,19 @@ async function start() {
   }
 
   function renderAll() {
+    const removal = reconcileRemoval(ui.removal, state);
+    if (removal !== ui.removal) {
+      ui.removal = removal;
+      ui.open.delete(removal.device.node_id);
+      if (ui.selectedNodeID === removal.device.node_id) selectNode(ui, null);
+    }
+    if (removeDialog.open) updateRemovalDialog();
+    removalStatus.hidden = !removal;
+    removalStatus.classList.toggle("is-success", removal?.kind === "success");
+    removalAdd.hidden = removal?.kind !== "success";
+    removalAdd.disabled = state.status !== "ready" || commissionPending;
+    const message = removal?.message || "";
+    if (removalMessage.textContent !== message) removalMessage.textContent = message;
     render(state, ui, sendControl);
     addButton.disabled = state.status !== "ready" || commissionPending;
     submitButton.disabled = state.status !== "ready" || commissionPending;
@@ -770,13 +911,19 @@ async function start() {
 
   renderAll();
 
+  async function readInventory(signal) {
+    const response = await fetch("/api/v1/devices", { cache: "no-store", signal });
+    if (response.status !== 200 && response.status !== 503) throw new Error("Inventory request failed");
+    return response.json();
+  }
+
   async function refresh() {
+    const before = state;
     try {
-      const response = await fetch("/api/v1/devices", { cache: "no-store" });
-      if (response.status !== 200 && response.status !== 503) throw new Error("Inventory request failed");
-      state = applyInventory(state, await response.json());
+      const inventory = await readInventory();
+      if (state === before) state = applyInventory(state, inventory);
     } catch {
-      state = { ...state, status: "unreachable" };
+      if (state === before) state = { ...state, status: "unreachable" };
     }
     renderAll();
   }

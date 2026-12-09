@@ -39,6 +39,7 @@ type Client struct {
 	status        api.ServerStatus
 	serial        uint64
 	nodes         map[api.NodeID]node
+	removals      map[api.NodeID]pendingRemoval
 	ready         bool
 	observedAt    time.Time
 	watchers      map[uint64]watcher
@@ -79,6 +80,7 @@ func New(address string, logger *slog.Logger, options ...Option) (*Client, error
 		connectTimeout: 5 * time.Second, requestTimeout: 2 * time.Second,
 		syncTimeout: 10 * time.Second,
 		nodes:       make(map[api.NodeID]node), watchers: make(map[uint64]watcher),
+		removals: make(map[api.NodeID]pendingRemoval),
 		retryMin: 250 * time.Millisecond, retryMax: 30 * time.Second,
 	}
 	for _, option := range options {
