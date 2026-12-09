@@ -422,7 +422,7 @@ function focusCard(device, stale, lastActions, ui, sendControl) {
   const heading = element("div", "device-heading");
   const identity = element("div", "device-identity");
   identity.append(element("h3", "device-name", deviceName(device)), element("p", "device-type", deviceType(device)));
-  const remove = element("button", "text-button remove-device", "Remove from this controller…");
+  const remove = element("button", "text-button remove-device", "Remove");
   remove.type = "button";
   remove.setAttribute("aria-haspopup", "dialog");
   remove.setAttribute("aria-controls", "remove-dialog");
