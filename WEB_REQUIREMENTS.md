@@ -112,10 +112,11 @@ upstream rejection, and Matter Server unavailability have distinct feedback.
 
 ## Remove from this controller
 
-Place **Remove from this controller…** in the selected device’s header, separate
-from endpoint controls and technical details. Allow removal when Matter Server
-is live, including for an offline device. Confirm the name and node ID and warn
-about the whole bridge when appropriate. Keep the row until a live removal
-event or fresh inventory confirms it is gone. Offer **Add device** after
-confirmation, and prompt users to check inventory before retrying an uncertain
-outcome. See the [reset recovery how-to](docs/how-to/remove-device.md).
+Place **Remove** in the selected device’s header, separate from endpoint
+controls and technical details. Allow removal when Matter Server is live,
+including for an offline device. In the confirmation, show the name and node ID
+and explain that removal is from this controller. Offer **Cancel** and
+**Remove**, and warn about the whole bridge when appropriate. Keep the row
+until a live removal event or fresh inventory confirms it is gone. Offer
+**Add device** after confirmation, and prompt users to check inventory before
+retrying an uncertain outcome. See the [reset recovery how-to](docs/how-to/remove-device.md).
