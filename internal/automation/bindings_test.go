@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/andrewhowdencom/matterctl/internal/api"
 )
 
@@ -42,8 +44,8 @@ func TestEditBindingsAndRestart(t *testing.T) {
 				c.Parameters = map[string]any{"brightness": 100, "kelvin": 4000}
 				eventID = 2
 			}
-			path := filepath.Join(t.TempDir(), "bindings.yaml")
-			if err := writeBindings(path, map[string]api.BindingInputs{c.ID: buttonInputs(), "other": {"button": {endpoint("2", 9)}}}); err != nil {
+			path := filepath.Join(t.TempDir(), "automations.yaml")
+			if err := writeLegacyBindings(t, path, map[string]api.BindingInputs{c.ID: buttonInputs(), "other": {"button": {endpoint("2", 9)}}}); err != nil {
 				t.Fatal(err)
 			}
 			m := bindingManager(t, path, c)
@@ -97,8 +99,8 @@ func TestEditBindingsAndRestart(t *testing.T) {
 			if m.instances[0].info.Revision != cleared.Revision || len(fire(9)) != 0 || len(fire(7)) != 0 {
 				t.Fatal("unbound source reappeared after restart")
 			}
-			state, err := readBindings(path)
-			if err != nil || len(state) != 1 || state["other"]["button"][0].Endpoint != 9 {
+			state, _, err := readAutomations(path, nil)
+			if err != nil || len(state.Automations) != 1 || state.Unassigned["other"]["button"][0].Endpoint != 9 {
 				t.Fatalf("saved bindings: %+v %v", state, err)
 			}
 			edit(api.BindingInputs{"button": {{Device: "2", Endpoint: 9}}, "targets": {{Device: "1", Endpoint: 1}}})
@@ -111,7 +113,7 @@ func TestEditBindingsAndRestart(t *testing.T) {
 
 func TestBindingEditRejectsInvalidOrStaleChanges(t *testing.T) {
 	c := buttonConfig()
-	path := filepath.Join(t.TempDir(), "bindings.yaml")
+	path := filepath.Join(t.TempDir(), "automations.yaml")
 	m := bindingManager(t, path, c)
 	item := m.instances[0]
 	original := item.engine
@@ -142,7 +144,7 @@ func TestBindingEditRejectsInvalidOrStaleChanges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(path, "bad"), []byte("["), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readBindings(filepath.Join(path, "bad")); err == nil {
+	if _, _, err := readAutomations(filepath.Join(path, "bad"), nil); err == nil {
 		t.Fatal("malformed state accepted")
 	}
 }
@@ -150,7 +152,7 @@ func TestBindingEditRejectsInvalidOrStaleChanges(t *testing.T) {
 func TestBindInitiallyEmptyRoles(t *testing.T) {
 	c := buttonConfig()
 
-	m := bindingManager(t, filepath.Join(t.TempDir(), "bindings.yaml"), c)
+	m := bindingManager(t, filepath.Join(t.TempDir(), "automations.yaml"), c)
 	item := m.instances[0]
 	if item.info.Bindings[0].Error != "Unbound" || item.info.Bindings[1].Error != "Unbound" {
 		t.Fatalf("missing file: %+v", item.info)
@@ -159,4 +161,13 @@ func TestBindInitiallyEmptyRoles(t *testing.T) {
 	if err != nil || result.Status != "active" {
 		t.Fatalf("connect: %+v %v", result, err)
 	}
+}
+
+func writeLegacyBindings(t *testing.T, path string, state map[string]api.BindingInputs) error {
+	t.Helper()
+	data, err := yaml.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return os.WriteFile(path, data, 0600)
 }

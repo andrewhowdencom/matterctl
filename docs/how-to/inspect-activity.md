@@ -29,6 +29,18 @@ The page refreshes every five seconds. Follow a device link to see its
 details or **History** to see events for that instance. Device details also
 link back to the automations that use the device.
 
+## Add an automation
+
+1. Select **Add automation**. Enter a name and review the suggested ID.
+   The ID must be unique and stays with the instance in history.
+2. Choose a type and fill in its parameters. For custom definitions, use
+   numbers, `true`, `false` or text. Quote numeric text to keep it a string.
+3. Select **Choose endpoints**. Choose a compatible trigger and targets,
+   or leave roles unbound until devices are available.
+4. Select **Create automation**. The new card shows its status. A fully
+   configured instance can respond to the next trigger immediately.
+   **Back** returns to the details. **Cancel** or Escape discards the draft.
+
 ## Edit bindings
 
 1. On **Automations**, select **Edit bindings** for the instance.
@@ -42,8 +54,8 @@ link back to the automations that use the device.
 
 A saved selection replaces the whole list for that role. Other roles keep
 their existing mappings. New selections use node IDs, so renaming a device
-doesn't change the selection. Add instances and change parameters in
-[`config.yaml`](preview-automations.md).
+doesn't change the selection. To change saved parameters, stop the service,
+edit [`automations.yaml`](preview-automations.md) and restart.
 
 ## Pause and resume
 
@@ -82,9 +94,9 @@ grows.
 For a consistent host backup, stop `matterctl.service`, copy the whole
 `/var/lib/matterctl` directory, then start the service again. Restore that
 directory with ownership `65532:65532` before starting the service. Instance
-pause state lives in the same database. All endpoint assignments live in
-`bindings.yaml` beside the database. The service creates that file on the
-first save. Include it in backups. Without it, every role starts unbound.
+pause state lives in the same database. Instances and endpoint assignments live in
+`automations.yaml` beside the database. The service creates that file on the
+first save. Include it in backups. Without it, a migrated setup has no saved instances.
 Stop the service before editing this file by hand so a browser save cannot
 overwrite your changes.
 

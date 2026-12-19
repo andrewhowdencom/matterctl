@@ -1,4 +1,3 @@
-automations:
-  - id: den-combined
-    name: Den controls
-    type: den
+automation:
+  directory: .
+  path: combined-automations.yaml

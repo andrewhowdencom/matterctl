@@ -22,6 +22,7 @@ type Engine struct {
 	inputs                 api.BindingInputs
 	config                 Config
 	usedInputs, usedParams map[string]bool
+	missing                *[]string
 	rules                  []rule
 	references             []*deviceRef
 	registering            bool

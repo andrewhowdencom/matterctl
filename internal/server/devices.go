@@ -35,7 +35,7 @@ func responseCode(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, api.ErrAmbiguous):
 		return http.StatusConflict
-	case errors.Is(err, api.ErrBusy), errors.Is(err, api.ErrStaleBindings):
+	case errors.Is(err, api.ErrBusy), errors.Is(err, api.ErrStaleBindings), errors.Is(err, api.ErrAutomationExists):
 		return http.StatusConflict
 	case errors.Is(err, api.ErrInvalidRequest):
 		return http.StatusBadRequest

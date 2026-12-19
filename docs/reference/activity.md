@@ -65,6 +65,35 @@ Unknown IDs return 404. The operation is idempotent and acknowledges a
 change only after pause state is durably saved. Cross-origin browser
 requests are rejected. LAN clients without an Origin header can use the API.
 
+### Create an automation
+
+`GET /api/v1/automations/types` lists built-in and installed Starlark type
+names. Send the type and any known parameters to
+`POST /api/v1/automations/preview`. It returns `missing` parameter names or
+`bindings` describing the unbound roles. Preview never saves an instance.
+
+`POST /api/v1/automations` creates an instance using a unique ID, a type,
+optional display name, scalar parameters and optional assignments.
+
+```json
+{
+  "id": "bedroom-on",
+  "name": "Bedroom on",
+  "type": "button-power",
+  "parameters": {"power": "on"},
+  "inputs": {
+    "button": [{"device": "26", "endpoint": 1}],
+    "targets": [{"device": "13", "endpoint": 1}]
+  }
+}
+```
+
+Both POST endpoints require a JSON object up to 64 KiB and use the same
+origin rules as pause. Creation checks registration and validates new
+assignments against the latest inventory. Success returns the saved instance.
+Invalid requests return 400 and a duplicate ID returns 409. Any client with
+LAN access can create instances from installed definitions.
+
 ### Edit bindings
 
 `PUT /api/v1/automations/{id}/bindings` accepts a JSON object up to 64 KiB.

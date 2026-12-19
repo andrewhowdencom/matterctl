@@ -25,16 +25,16 @@ on(short_release(button), lambda event: [toggle(den)])
 	config := filepath.Join(directory, "config.yaml")
 	if err := os.WriteFile(config, []byte(`automation:
   directory: .
-  bindings: bindings.yaml
-automations:
-  - id: test
-    type: rules
+  path: automations.yaml
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, "bindings.yaml"), []byte(`test:
-  light: [{device: Den Light, endpoint: 1}]
-  button: [{device: 2, endpoint: 9}]
+	if err := os.WriteFile(filepath.Join(directory, "automations.yaml"), []byte(`automations:
+  - id: test
+    type: rules
+    inputs:
+      light: [{device: Den Light, endpoint: 1}]
+      button: [{device: 2, endpoint: 9}]
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,52 @@ func TestAutomationRejectsInlineInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd.SetArgs([]string{"--config", path, "automation", "check"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "bindings.yaml") {
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "automations.yaml") {
 		t.Fatalf("expected migration guidance, got %v", err)
+	}
+}
+
+func TestAutomationPathPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "selected.yaml")
+	bad := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(good, []byte(`automations:
+  - id: selected
+    type: button-power
+    parameters: {power: "on"}
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, config, env, legacyEnv string
+		flags                        []string
+	}{
+		{"old key", "bindings: selected.yaml", "", "", nil},
+		{"new key", "path: selected.yaml, bindings: bad.yaml", "", "", nil},
+		{"old env", "path: bad.yaml", "", good, nil},
+		{"new env", "bindings: bad.yaml", good, bad, nil},
+		{"old flag", "path: bad.yaml", bad, "", []string{"--automation.bindings", good}},
+		{"new flag", "bindings: bad.yaml", "", bad, []string{"--automation.path", good}},
+		{"both flags", "path: bad.yaml", "", "", []string{"--automation.path", good, "--automation.bindings", bad}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MATTERCTL_AUTOMATION_PATH", tc.env)
+			t.Setenv("MATTERCTL_AUTOMATION_BINDINGS", tc.legacyEnv)
+			config := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(config, []byte("automation: {"+tc.config+"}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd, err := NewCommand()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.SetArgs(append([]string{"--config", config, "automation", "check", "selected"}, tc.flags...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

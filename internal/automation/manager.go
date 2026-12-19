@@ -31,17 +31,20 @@ type instance struct {
 // Manager keeps runtime binding health and durable instance pauses.
 type Manager struct {
 	// Serialize engine replacement with stream updates. Acquire before mu.
-	events       sync.Mutex
-	bindingsPath string
-	bindings     map[string]api.BindingInputs
-	mu           sync.RWMutex
-	instances    []*instance
-	byID         map[string]*instance
-	pauses       PauseStore
-	recorder     ActivityRecorder
-	logger       *slog.Logger
-	sequence     atomic.Uint64
-	startupError string
+	events          sync.Mutex
+	automationsPath string
+	state           automationFile
+	directory       string
+	baseline        Engine
+	startupPauses   map[string]bool
+	mu              sync.RWMutex
+	instances       []*instance
+	byID            map[string]*instance
+	pauses          PauseStore
+	recorder        ActivityRecorder
+	logger          *slog.Logger
+	sequence        atomic.Uint64
+	startupError    string
 }
 
 func DisabledManager(err error) *Manager {
@@ -49,11 +52,13 @@ func DisabledManager(err error) *Manager {
 }
 
 func NewManager(ctx context.Context, set *ProgramSet, pauses PauseStore, recorder ActivityRecorder, logger *slog.Logger) (*Manager, error) {
-	m := &Manager{byID: map[string]*instance{}, pauses: pauses, recorder: recorder, logger: logger, bindingsPath: set.path, bindings: set.bindings}
+	m := &Manager{byID: map[string]*instance{}, pauses: pauses, recorder: recorder, logger: logger, automationsPath: set.path, state: set.state, directory: set.directory}
 	paused, err := pauses.PausedFiles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read persisted automation pauses: %w", err)
 	}
+	m.baseline.applyInventory(api.Inventory{})
+	m.startupPauses = paused
 	for _, p := range set.Programs {
 		item := &instance{info: p.Info, engine: p.Engine, epoch: map[target]uint64{}}
 		id := item.info.ID
@@ -199,15 +204,13 @@ func (m *Manager) Run(ctx context.Context, source api.DeviceSource, executor Exe
 	if m.startupError != "" {
 		return
 	}
-	if len(m.instances) == 0 {
-		return
-	}
+
 	d := &dispatch{queues: map[target]chan func(){}}
 	defer d.close()
 	for ctx.Err() == nil {
 		stream, err := source.Watch(ctx, "")
 		if err == nil {
-			m.logger.Info("automation stream connected", "instances", len(m.instances))
+			m.logger.Info("automation stream connected")
 			for event := range stream {
 				if ctx.Err() != nil {
 					return
@@ -218,6 +221,10 @@ func (m *Manager) Run(ctx context.Context, source api.DeviceSource, executor Exe
 					continue
 				}
 				m.events.Lock()
+				// Track inventory and occupancy even before the first instance.
+				if event.Type != "node_event" {
+					_, _ = m.baseline.feed(ctx, event, &update)
+				}
 				for _, item := range m.instances {
 					if item.engine == nil {
 						continue
@@ -244,6 +251,7 @@ func (m *Manager) Run(ctx context.Context, source api.DeviceSource, executor Exe
 			err = api.ErrUnavailable
 		}
 		m.events.Lock()
+		m.baseline.applyInventory(api.Inventory{})
 		for _, item := range m.instances {
 			if item.engine != nil {
 				item.engine.applyInventory(api.Inventory{})

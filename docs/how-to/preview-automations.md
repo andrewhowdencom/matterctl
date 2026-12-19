@@ -1,17 +1,18 @@
 # Configure and preview automations
 
-Keep the instance ID, name, behaviour and parameters in
-`$XDG_CONFIG_HOME/matterctl/config.yaml` (usually
-`~/.config/matterctl/config.yaml`). All endpoint assignments live in
-`bindings.yaml`. The service reads both files on startup and saves
-[browser edits](inspect-activity.md#edit-bindings) immediately.
+Open **[Automations](http://localhost:8081/automations) → Add automation**
+to [create an instance](inspect-activity.md#add-an-automation). The service
+saves its ID, name, type, parameters and endpoints together in
+`automations.yaml` beside `history.db`. The built-in `button-power` type works
+without a definitions directory. Install additional types as `.star` files.
 
 ## Bind a button
 
-Add an instance to `config.yaml`. Use a unique, stable ID of 1–96 letters,
-digits, underscores or hyphens starting with a letter or digit. The ID
-identifies the instance in bindings, history and saved pauses. Avoid reusing
-IDs. The optional name appears in the browser.
+Choose **button power**, set **Power** to **On**, then select **Choose
+endpoints**. Choose a button and check both targets. Select **Create
+automation**. A short release on that button will now switch on both
+devices. You can also prepare the following `automations.yaml` while the
+service is stopped.
 
 ```yaml
 automations:
@@ -19,25 +20,22 @@ automations:
     name: Bedroom on
     type: button-power
     parameters: {power: "on"}
+    inputs:
+      button: [{device: "26", endpoint: 1}]
+      targets:
+        - {device: "13", endpoint: 1}
+        - {device: "14", endpoint: 1}
 ```
 
-Restart the service and open **Automations → Edit bindings**. Choose the
-button and check both targets. A short release on that button will switch
-on both devices. A missing file or role leaves that role unbound until you
-assign endpoints. You can also prepare the file before starting the service.
+Use a unique, stable ID of 1–96 letters, digits, underscores or hyphens
+starting with a letter or digit. The ID identifies the instance in history
+and saved pauses. The optional name appears in the browser.
 
-```yaml
-bedroom-on:
-  button: [{device: "26", endpoint: 1}]
-  targets:
-    - {device: "Bedroom Light", endpoint: 1}
-    - {device: "14", endpoint: 1}
-```
-
-Each key under the instance ID names a role declared by the definition.
-Use a list even for a single endpoint. A selector can be a node ID or an
-exact, unique device label. A label stays pinned to its first resolved
-node until restart. The browser uses node IDs for new selections.
+Each key under `inputs` names a role declared by the definition. Omit a
+role to leave it unbound. Use a list even for a single endpoint. A selector
+can be a node ID or an exact, unique device label. A label stays pinned to
+its first resolved node until restart. The browser uses node IDs for new
+selections.
 
 Use `matterctl device inspect 26` and `matterctl event watch --device 26`
 to find the endpoint for each gesture. Add a second instance with its own
@@ -46,22 +44,38 @@ ID and `power: "off"` to switch off.
 ## Migrate saved bindings
 
 1. Back up `config.yaml`, the definitions and the
-   [state directory](inspect-activity.md#storage-and-backup).
-2. Move each instance's `inputs` mapping into `bindings.yaml` under its
-   instance ID. Wrap each single endpoint in a list as shown above. Leave
-   existing lists in order. Remove the entire `inputs` field from each
-   instance. The loader rejects inline assignments.
-3. For local runs, place the file beside `history.db`, usually in
-   `~/.local/state/matterctl/`. For the installed service, place it at
-   `/var/lib/matterctl/bindings.yaml` with owner `65532:65532` and mode
-   `0600`. Keep the installed configuration and definitions readable by
-   that user.
-4. Run `task install` and verify the endpoints on **Automations**.
+   [state directory](inspect-activity.md#storage-and-backup). Keep the
+   existing `automations` list in place for the first start.
+2. Run `task install` for the installed service or start the updated
+   `matterctl serve` with the original paths. With the default paths, the service
+   joins instances and assignments by ID and writes `automations.yaml`
+   beside `history.db`. It keeps `bindings.yaml` intact for rollback.
+   If both files exist, only `automations.yaml` is read.
+   Instances without assignments stay unbound. Leftover assignments with no
+   instance remain inactive under `unassigned`. CLI previews never migrate files.
+3. Verify the instances and endpoints on **Automations**. Remove the old
+   top-level `automations` list from `config.yaml`. Keep the singular
+   `automation` section for directory or automation file overrides.
+   An unchanged legacy list can stay mounted during the upgrade. Conflicting
+   entries prevent startup until reconciled.
 
-For a new setup, `task automation:example` copies unbound instances and
-definitions. See the [example configuration](../../examples/config.yaml)
-and its [bindings](../../examples/bindings.yaml). The combined example has
-[its own bindings](../../examples/combined-bindings.yaml).
+Explicit paths stay in use. The old `automation.bindings` key,
+`--automation.bindings` flag and `MATTERCTL_AUTOMATION_BINDINGS` variable
+remain supported. When converting an explicitly selected endpoint-only
+file in place, the service saves its original contents with a
+`.pre-instances` suffix. Keep the same path when switching to
+`automation.path`.
+
+For older configurations that already contain inline `inputs`, move the whole
+`automations` list to `automations.yaml` and wrap single endpoints in lists as
+above. Keep the installed file at `/var/lib/matterctl/automations.yaml` with
+owner `65532:65532` and mode `0600`.
+
+For a new setup, `task automation:example` copies definitions into an empty
+configuration directory. Create instances in the browser or see the
+[example configuration](../../examples/config.yaml) and its
+[automations](../../examples/automations.yaml). The combined example has
+[its own automation file](../../examples/combined-automations.yaml).
 
 | Behaviour | Definition and bindings |
 | --- | --- |
@@ -80,16 +94,16 @@ The container user must be able to read these files.
 
 ## Preview without sending commands
 
-`check`, `watch` and `replay` read the local bindings file. Use
-`--automation.bindings`, `MATTERCTL_AUTOMATION_BINDINGS` or the nested
-`automation.bindings` configuration key to select a different path.
+`check`, `watch` and `replay` read the local automation file. Use
+`--automation.path`, `MATTERCTL_AUTOMATION_PATH` or the nested
+`automation.path` configuration key to select a different path.
 Relative paths in YAML resolve beside the configuration file. For a live
 service on another machine, use `matterctl automation list --output json`
 to see the current assignments.
 
 ```sh
 task build
-./bin/matterctl --config examples/config.yaml --automation.directory examples --automation.bindings examples/bindings.yaml automation check
+./bin/matterctl --config examples/config.yaml automation check
 ./bin/matterctl automation check
 ./bin/matterctl automation watch bedroom-on
 ./bin/matterctl event watch --output json > events.ndjson

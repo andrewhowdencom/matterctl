@@ -36,9 +36,16 @@ func NewCommand() (*cobra.Command, error) {
 			if err := readConfig(config, configFile); err != nil {
 				return err
 			}
+			// Preserve flag > environment > YAML precedence across the old and new names.
+			if cmd.Flags().Changed("automation.bindings") && !cmd.Flags().Changed("automation.path") {
+				config.Set("automation.path", config.GetString("automation.bindings"))
+			}
 			// Resolve a relative YAML path beside config.yaml, including in the container.
-			for _, key := range []string{"automation.directory", "automation.bindings"} {
+			for _, key := range []string{"automation.directory", "automation.path", "automation.bindings"} {
 				env := "MATTERCTL_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
+				if key == "automation.path" && (cmd.Flags().Changed("automation.bindings") || os.Getenv("MATTERCTL_AUTOMATION_BINDINGS") != "") {
+					continue
+				}
 				if config.InConfig(key) && !cmd.Flags().Changed(key) && os.Getenv(env) == "" {
 					if path := config.GetString(key); path != "" && !filepath.IsAbs(path) {
 						config.Set(key, filepath.Join(filepath.Dir(config.ConfigFileUsed()), path))
@@ -57,14 +64,21 @@ func NewCommand() (*cobra.Command, error) {
 	root.PersistentFlags().String("log-level", "info", "Log level: debug, info, warn, or error")
 	root.PersistentFlags().String("server.url", "http://127.0.0.1:8081", "matterctl service URL (MATTERCTL_SERVER_URL)")
 	root.PersistentFlags().String("automation.directory", filepath.Join(xdg.ConfigHome, "matterctl", "automations"), "Starlark rule directory (MATTERCTL_AUTOMATION_DIRECTORY)")
-	root.PersistentFlags().String("automation.bindings", "", "Endpoint bindings file beside history.db (MATTERCTL_AUTOMATION_BINDINGS)")
+	root.PersistentFlags().String("automation.path", "", "Automation instances and endpoints (default: automations.yaml beside history.db, MATTERCTL_AUTOMATION_PATH)")
+	root.PersistentFlags().String("automation.bindings", "", "Legacy automation file path")
+	if err := root.PersistentFlags().MarkDeprecated("automation.bindings", "use --automation.path"); err != nil {
+		return nil, err
+	}
 	root.PersistentFlags().String("history.path", filepath.Join(xdg.StateHome, "matterctl", "history.db"), "Durable history database (MATTERCTL_HISTORY_PATH)")
 	root.PersistentFlags().Duration("request.timeout", 5*time.Second, "CLI request deadline (MATTERCTL_REQUEST_TIMEOUT)")
 	root.PersistentFlags().String("output", "text", "Output format: text or json (MATTERCTL_OUTPUT)")
+	if err := config.BindEnv("automation.path", "MATTERCTL_AUTOMATION_PATH", "MATTERCTL_AUTOMATION_BINDINGS"); err != nil {
+		return nil, err
+	}
 	if err := config.BindPFlag("log.level", root.PersistentFlags().Lookup("log-level")); err != nil {
 		return nil, fmt.Errorf("bind log level: %w", err)
 	}
-	for _, name := range []string{"server.url", "automation.directory", "automation.bindings", "history.path", "request.timeout", "output"} {
+	for _, name := range []string{"server.url", "automation.directory", "automation.path", "automation.bindings", "history.path", "request.timeout", "output"} {
 		if err := config.BindPFlag(name, root.PersistentFlags().Lookup(name)); err != nil {
 			return nil, fmt.Errorf("bind %s: %w", name, err)
 		}
@@ -78,6 +92,9 @@ func NewCommand() (*cobra.Command, error) {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			programs, err := configuredPrograms(cmd.Context(), config)
 			if err != nil {
+				return err
+			}
+			if err := programs.Migrate(); err != nil {
 				return err
 			}
 			return app.Serve(cmd.Context(), config.GetString("http.address"), config.GetString("matter.url"), programs, config.GetString("history.path"), logger)

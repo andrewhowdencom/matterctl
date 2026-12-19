@@ -171,15 +171,20 @@ func automationCommand(config *viper.Viper) *cobra.Command {
 }
 
 func configuredPrograms(ctx context.Context, config *viper.Viper) (*automation.ProgramSet, error) {
-	var configs []automation.Config
-	if err := config.UnmarshalKey("automations", &configs, func(c *mapstructure.DecoderConfig) { c.ErrorUnused = true }); err != nil {
-		return nil, fmt.Errorf("read automations (put endpoint assignments in bindings.yaml): %w", err)
+	// Legacy instances are joined with their assignments during the first service start.
+	var legacy []automation.Config
+	if err := config.UnmarshalKey("automations", &legacy, func(c *mapstructure.DecoderConfig) { c.ErrorUnused = true }); err != nil {
+		return nil, fmt.Errorf("read legacy automations (put instances and assignments in automations.yaml): %w", err)
 	}
-	path := config.GetString("automation.bindings")
+	directory := config.GetString("automation.directory")
+	path := config.GetString("automation.path")
 	if path == "" {
-		path = filepath.Join(filepath.Dir(config.GetString("history.path")), "bindings.yaml")
+		path = config.GetString("automation.bindings")
 	}
-	return automation.LoadPrograms(ctx, config.GetString("automation.directory"), configs, path)
+	if path == "" {
+		return automation.LoadDefaultPrograms(ctx, directory, legacy, filepath.Dir(config.GetString("history.path")))
+	}
+	return automation.LoadPrograms(ctx, directory, legacy, path)
 }
 
 func loadAutomation(ctx context.Context, config *viper.Viper, id string) (*automation.Engine, error) {

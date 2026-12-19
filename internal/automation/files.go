@@ -13,12 +13,12 @@ import (
 	"github.com/andrewhowdencom/matterctl/internal/api"
 )
 
-// Config identifies an instance and its behaviour. Endpoints live in bindings.yaml.
+// Config identifies an instance and its behaviour.
 type Config struct {
 	ID         string
-	Name       string
+	Name       string `yaml:"name,omitempty"`
 	Type       string
-	Parameters map[string]any
+	Parameters map[string]any `yaml:"parameters,omitempty"`
 }
 
 // Program keeps a failed instance visible without losing its healthy peers.
@@ -29,19 +29,41 @@ type Program struct {
 
 // ProgramSet keeps the same binding snapshot for validation, preview and live edits.
 type ProgramSet struct {
-	Programs []Program
-	path     string
-	bindings map[string]api.BindingInputs
+	Programs        []Program
+	path, directory string
+	state           automationFile
+	migrate         bool
 }
 
-func LoadPrograms(ctx context.Context, directory string, configs []Config, path string) (*ProgramSet, error) {
-	bindings, err := readBindings(path)
-	if err != nil {
-		return nil, fmt.Errorf("read automation bindings: %w", err)
+// LoadDefaultPrograms imports the previous default only when the new file is
+// absent. Explicit paths always refer to exactly the file the operator chose.
+func LoadDefaultPrograms(ctx context.Context, directory string, legacy []Config, stateDir string) (*ProgramSet, error) {
+	path := filepath.Join(stateDir, "automations.yaml")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return LoadPrograms(ctx, directory, legacy, path)
 	}
-	set := &ProgramSet{path: path, bindings: bindings}
+	old := filepath.Join(stateDir, "bindings.yaml")
+	if _, err := os.Lstat(old); os.IsNotExist(err) {
+		return LoadPrograms(ctx, directory, legacy, path)
+	}
+	set, err := LoadPrograms(ctx, directory, legacy, old)
+	if err != nil {
+		return nil, err
+	}
+	// The old file remains intact for rollback. Only serve calls Migrate.
+	set.path, set.migrate = path, true
+	return set, nil
+}
+
+func LoadPrograms(ctx context.Context, directory string, legacy []Config, path string) (*ProgramSet, error) {
+	state, migrate, err := readAutomations(path, legacy)
+	if err != nil {
+		return nil, fmt.Errorf("read automations: %w", err)
+	}
+	set := &ProgramSet{path: path, directory: directory, state: state, migrate: migrate}
 	seen := map[string]bool{}
-	for i, c := range configs {
+	for i, saved := range state.Automations {
+		c := saved.Config
 		if !api.ValidAutomationID(c.ID) || seen[c.ID] {
 			return nil, fmt.Errorf("automation %d: invalid or duplicate id %q", i+1, c.ID)
 		}
@@ -52,7 +74,7 @@ func LoadPrograms(ctx context.Context, directory string, configs []Config, path 
 		p := Program{Info: api.Automation{ID: c.ID, Name: c.Name, Type: c.Type}}
 		source, err := definition(directory, c.Type)
 		if err == nil {
-			p.Engine, err = instantiate(ctx, c, bindings[c.ID], source)
+			p.Engine, err = instantiate(ctx, c, saved.Inputs, source)
 		}
 		if err != nil {
 			p.Info.Error = err.Error()
@@ -137,6 +159,14 @@ func (e *Engine) input(name string, many bool, capabilities ...string) ([]*devic
 
 func (e *Engine) parameter(name string) (any, error) {
 	value, ok := e.config.Parameters[name]
+	if !ok && e.missing != nil {
+		// During a preview, continue registration to discover sibling fields.
+		if !e.usedParams[name] {
+			*e.missing = append(*e.missing, name)
+			e.usedParams[name] = true
+		}
+		return "", nil
+	}
 	if !ok {
 		return nil, fmt.Errorf("missing parameter %q", name)
 	}
@@ -145,8 +175,13 @@ func (e *Engine) parameter(name string) (any, error) {
 }
 
 func instantiate(ctx context.Context, c Config, inputs api.BindingInputs, source []byte) (*Engine, error) {
+	return register(ctx, c, inputs, source, nil)
+}
+
+func register(ctx context.Context, c Config, inputs api.BindingInputs, source []byte, missing *[]string) (*Engine, error) {
 	e := &Engine{
-		source: source, inputs: inputs, config: c, registering: true,
+		missing: missing,
+		source:  source, inputs: inputs, config: c, registering: true,
 		usedInputs: map[string]bool{}, usedParams: map[string]bool{},
 		devices: map[api.NodeID]api.Device{}, occupancy: map[occupancyKey]bool{},
 	}

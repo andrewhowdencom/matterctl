@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,45 +9,133 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 
 	"github.com/andrewhowdencom/matterctl/internal/api"
 	"go.yaml.in/yaml/v3"
 )
 
-func readBindings(path string) (map[string]api.BindingInputs, error) {
-	// #nosec G304 -- path set by the operator at startup.
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]api.BindingInputs{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	var state map[string]api.BindingInputs
-	dec := yaml.NewDecoder(f)
+type savedAutomation struct {
+	Config `yaml:",inline"`
+	Inputs api.BindingInputs `yaml:"inputs,omitempty"`
+}
+
+type automationFile struct {
+	Automations []savedAutomation `yaml:"automations"`
+	// Keep assignments left behind by removed legacy instances inert.
+	Unassigned map[string]api.BindingInputs `yaml:"unassigned,omitempty"`
+}
+
+func decodeAutomations(data []byte, out any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&state); err != nil {
-		return nil, err
+	if err := dec.Decode(out); err != nil {
+		return err
 	}
-	if state == nil || dec.Decode(new(any)) != io.EOF {
-		return nil, errors.New("expected one bindings map")
+	if dec.Decode(new(any)) != io.EOF {
+		return errors.New("expected one automations document")
 	}
-	for id, inputs := range state {
-		if !api.ValidAutomationID(id) || inputs == nil {
-			return nil, fmt.Errorf("invalid saved bindings for %q", id)
+	return nil
+}
+
+func readAutomations(path string, legacy []Config) (automationFile, bool, error) {
+	// #nosec G304 -- path set by the operator at startup.
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		data = []byte("{}")
+	} else if err != nil {
+		return automationFile{}, false, err
+	}
+	var state automationFile
+	err = decodeAutomations(data, &state)
+	migrate := false
+	if err != nil || state.Automations == nil {
+		var old map[string]api.BindingInputs
+		if oldErr := decodeAutomations(data, &old); oldErr != nil || old == nil {
+			if err == nil {
+				err = errors.New("expected an automations list")
+			}
+			return automationFile{}, false, err
 		}
-		for role, entries := range inputs {
-			if entries == nil {
-				return nil, fmt.Errorf("bindings for %s.%s must be a list", id, role)
+		if len(legacy) == 0 && len(old) != 0 {
+			return automationFile{}, false, errors.New("legacy bindings require the original config.yaml for migration")
+		}
+		state = automationFile{Unassigned: old}
+		for _, c := range legacy {
+			if inputs, ok := old[c.ID]; ok && inputs == nil {
+				return automationFile{}, false, fmt.Errorf("invalid saved bindings for %q", c.ID)
+			}
+			state.Automations = append(state.Automations, savedAutomation{Config: c, Inputs: old[c.ID]})
+			delete(old, c.ID)
+		}
+		migrate = len(legacy) > 0
+	} else {
+		// The installed config is read-only. Allow it to remain mounted across
+		// upgrades, but never silently overwrite changes in either file.
+		current := make(map[string]Config, len(state.Automations))
+		for _, a := range state.Automations {
+			current[a.ID] = a.Config
+		}
+		for _, c := range legacy {
+			saved, ok := current[c.ID]
+			if !ok || saved.Name != c.Name || saved.Type != c.Type ||
+				!maps.EqualFunc(saved.Parameters, c.Parameters, reflect.DeepEqual) {
+				return automationFile{}, false, fmt.Errorf("conflicting automation %q: move changes to automations.yaml and remove automations from config.yaml", c.ID)
 			}
 		}
 	}
-	return state, nil
+	for id, inputs := range state.Unassigned {
+		if !api.ValidAutomationID(id) || inputs == nil {
+			return automationFile{}, false, fmt.Errorf("invalid unassigned bindings for %q", id)
+		}
+		if err := validateLists(id, inputs); err != nil {
+			return automationFile{}, false, err
+		}
+	}
+	for _, a := range state.Automations {
+		if _, ok := state.Unassigned[a.ID]; ok {
+			return automationFile{}, false, fmt.Errorf("automation %q also has unassigned bindings", a.ID)
+		}
+		if err := validateLists(a.ID, a.Inputs); err != nil {
+			return automationFile{}, false, err
+		}
+	}
+	return state, migrate, nil
 }
 
-func writeBindings(path string, state map[string]api.BindingInputs) error {
+func validateLists(id string, inputs api.BindingInputs) error {
+	for role, entries := range inputs {
+		if entries == nil {
+			return fmt.Errorf("bindings for %s.%s must be a list", id, role)
+		}
+	}
+	return nil
+}
+
+// Migrate saves the joined legacy files only when serving. Check, watch and
+// replay must be safe to run against read-only mounts.
+func (set *ProgramSet) Migrate() error {
+	if !set.migrate {
+		return nil
+	}
+	backup := set.path + ".pre-instances"
+	if err := os.Link(set.path, backup); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// A previous attempt may have made the backup but failed to save.
+		src, srcErr := os.Stat(set.path)
+		dst, dstErr := os.Stat(backup)
+		if srcErr != nil || dstErr != nil || !os.SameFile(src, dst) {
+			return fmt.Errorf("back up legacy bindings: %w", err)
+		}
+	}
+	if err := writeAutomations(set.path, set.state); err != nil {
+		return fmt.Errorf("migrate automations: %w", err)
+	}
+	set.migrate = false
+	return nil
+}
+
+func writeAutomations(path string, state automationFile) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -54,7 +143,7 @@ func writeBindings(path string, state map[string]api.BindingInputs) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".bindings-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".automations-*")
 	if err != nil {
 		return err
 	}
@@ -183,21 +272,23 @@ func (m *Manager) SetAutomationBindings(ctx context.Context, id string, edit api
 	if err := item.validateSelections(next, edit); err != nil {
 		return api.Automation{}, err
 	}
-	state := maps.Clone(m.bindings)
-	if len(inputs) == 0 {
-		delete(state, id)
-	} else {
-		state[id] = inputs
+	state := m.state
+	state.Automations = slices.Clone(state.Automations)
+	for i, a := range state.Automations {
+		if a.ID == id {
+			state.Automations[i].Inputs = inputs
+			break
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return api.Automation{}, err
 	}
-	if err := writeBindings(m.bindingsPath, state); err != nil {
+	if err := writeAutomations(m.automationsPath, state); err != nil {
 		return api.Automation{}, fmt.Errorf("save bindings: %w", err)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.bindings = state
+	m.state = state
 	item.install(next)
 	m.record(api.HistoryEntry{Kind: "automation.bindings", Summary: item.info.Name + " bindings updated", File: id, Revision: item.info.Revision, Outcome: item.info.Status, Details: mustActionJSON(item.info.Bindings)})
 	return item.info, nil

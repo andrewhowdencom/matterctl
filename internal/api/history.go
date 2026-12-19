@@ -71,6 +71,21 @@ type EndpointBinding struct {
 // BindingInputs maps role names to ordered endpoint lists. An empty list disconnects a role.
 type BindingInputs map[string][]EndpointBinding
 
+var ErrAutomationExists = errors.New("automation ID already in use")
+
+type AutomationDraft struct {
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	Type       string         `json:"type"`
+	Parameters map[string]any `json:"parameters"`
+	Inputs     BindingInputs  `json:"inputs"`
+}
+
+type AutomationPreview struct {
+	Missing  []string  `json:"missing,omitempty"`
+	Bindings []Binding `json:"bindings,omitempty"`
+}
+
 type BindingEdit struct {
 	Revision string        `json:"revision"`
 	Inputs   BindingInputs `json:"inputs"`
@@ -109,6 +124,9 @@ type HistorySource interface {
 }
 
 type AutomationSource interface {
+	AutomationTypes(context.Context) ([]string, error)
+	PreviewAutomation(context.Context, AutomationDraft) (AutomationPreview, error)
+	CreateAutomation(context.Context, AutomationDraft) (Automation, error)
 	Automations(context.Context) ([]Automation, error)
 	SetAutomationPaused(context.Context, string, bool) (Automation, error)
 	SetAutomationBindings(context.Context, string, BindingEdit) (Automation, error)

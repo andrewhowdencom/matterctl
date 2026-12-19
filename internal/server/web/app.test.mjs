@@ -342,7 +342,7 @@ test("device relationships include all configured roles even before a firing", (
   assert.deepEqual(relationships([instance], "4"), []);
 });
 
-import { endpointChoices } from "./automations.mjs";
+import { automationID, endpointChoices, parameterValue } from "./automations.mjs";
 
 test("binding editor keeps offline selectors and filters by all required capabilities", () => {
   const role = { device: "Den Light", node_id: "1", endpoint: 1, capabilities: ["power.on", "brightness.set"], error: "Offline" };
@@ -369,4 +369,14 @@ test("binding editor offers specific button and sensor endpoints for an unbound 
     const choices = endpointChoices([{ device: "", capabilities: [capability] }], [device]);
     assert.deepEqual(choices.map(c => c.value), endpoints.map(endpoint => ({ device: device.node_id, endpoint })));
   }
+});
+
+test("automation IDs and scalar parameters survive form conversion", () => {
+  assert.equal(automationID("  Küche / Lights! "), "kuche-lights");
+  assert.equal(automationID("a".repeat(120)).length, 96);
+  assert.equal(parameterValue("on"), "on");
+  assert.equal(parameterValue(" 4000 "), 4000);
+  assert.equal(parameterValue("warmest"), "warmest");
+  assert.equal(parameterValue("false"), false);
+  assert.equal(parameterValue('"100"'), "100");
 });

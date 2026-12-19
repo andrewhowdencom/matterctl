@@ -122,3 +122,54 @@ func TestEditAutomationBindings(t *testing.T) {
 		t.Fatalf("edit = %+v", source.edit)
 	}
 }
+
+func (*activitySource) AutomationTypes(context.Context) ([]string, error) {
+	return []string{"button-power"}, nil
+}
+
+func (*activitySource) PreviewAutomation(_ context.Context, d api.AutomationDraft) (api.AutomationPreview, error) {
+	return api.AutomationPreview{Missing: []string{"power"}}, nil
+}
+
+func (s *activitySource) CreateAutomation(_ context.Context, d api.AutomationDraft) (api.Automation, error) {
+	if d.ID == "taken" {
+		return api.Automation{}, api.ErrAutomationExists
+	}
+	s.edit.Inputs = d.Inputs
+	return api.Automation{ID: d.ID, Type: d.Type, Name: d.Name}, nil
+}
+
+func TestCreateAutomationAPI(t *testing.T) {
+	source := &activitySource{}
+	h := handler(slog.New(slog.NewTextHandler(io.Discard, nil)), WithAutomations(source))
+	const valid = `{"id":"desk","name":"Desk","type":"button-power","parameters":{"power":"on"},"inputs":{"button":[{"device":"2","endpoint":8}]}}`
+	for _, tc := range []struct {
+		method, suffix, body, origin string
+		code                         int
+		contains                     string
+	}{
+		{"GET", "/types", "", "", 200, "button-power"},
+		{"POST", "/preview", valid, "", 200, "missing"},
+		{"POST", "/preview", valid, "https://other.example", 403, "cross-origin"},
+		{"POST", "", valid, "https://other.example", 403, "cross-origin"},
+		{"POST", "", valid + valid, "", 400, "error"},
+		{"POST", "", valid + strings.Repeat(" ", 65536), "", 400, "error"},
+		{"POST", "", `{"id":"desk","source":"bad"}`, "", 400, "error"},
+		{"POST", "", `{"id":"taken"}`, "", 409, "already in use"},
+		{"POST", "", valid, "http://example.com", 200, "Desk"},
+	} {
+		r := httptest.NewRequest(tc.method, api.AutomationsPath+tc.suffix, strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", "application/json")
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.contains) {
+			t.Fatalf("%s %s got %d: %s", tc.method, tc.suffix, w.Code, w.Body)
+		}
+		if (source.edit.Inputs != nil) != (tc.contains == "Desk") {
+			t.Fatalf("unexpected creation: %+v", source.edit)
+		}
+	}
+}

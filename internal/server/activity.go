@@ -74,16 +74,55 @@ func addActivityRoutes(mux *http.ServeMux, o options, logger *slog.Logger) {
 		}
 		jsonResponse(w, logger, span, instances, nil)
 	})
+	mux.HandleFunc("GET "+api.AutomationsPath+"/types", func(w http.ResponseWriter, r *http.Request) {
+		ctx, span := requestSpan(r, o, "automation-types", api.AutomationsPath+"/types")
+		defer span.End()
+		var types []string
+		err := api.ErrUnavailable
+		if o.automations != nil {
+			types, err = o.automations.AutomationTypes(ctx)
+		}
+		if err != nil {
+			jsonResponse(w, logger, span, api.ErrorResponse{Error: err.Error()}, err)
+			return
+		}
+		jsonResponse(w, logger, span, types, nil)
+	})
+	for path, operation := range map[string]string{
+		api.AutomationsPath:              "create-automation",
+		api.AutomationsPath + "/preview": "preview-automation",
+	} {
+		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+			ctx, span := requestSpan(r, o, operation, path)
+			defer span.End()
+			if !allowAutomationWrite(w, r) {
+				return
+			}
+			var draft api.AutomationDraft
+			var result any
+			err := readAutomationRequest(w, r, 64<<10, &draft)
+			if err == nil {
+				switch {
+				case o.automations == nil:
+					err = api.ErrUnavailable
+				case path == api.AutomationsPath:
+					result, err = o.automations.CreateAutomation(ctx, draft)
+				default:
+					result, err = o.automations.PreviewAutomation(ctx, draft)
+				}
+			}
+			if err != nil {
+				result = api.ErrorResponse{Error: err.Error()}
+			}
+			jsonResponse(w, logger, span, result, err)
+		})
+	}
 	for _, action := range []string{"pause", "bindings"} {
 		path := api.AutomationsPath + "/{id}/" + action
 		mux.HandleFunc("PUT "+path, func(w http.ResponseWriter, r *http.Request) {
 			ctx, span := requestSpan(r, o, action+"-automation", path)
 			defer span.End()
-			if !sameOriginRequest(r) {
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Cache-Control", "no-store")
-				w.WriteHeader(http.StatusForbidden)
-				_ = json.NewEncoder(w).Encode(api.ErrorResponse{Error: "cross-origin automation request rejected"})
+			if !allowAutomationWrite(w, r) {
 				return
 			}
 			var item api.Automation
@@ -189,4 +228,15 @@ func readAutomationRequest(w http.ResponseWriter, r *http.Request, limit int64, 
 		return api.ErrInvalidRequest
 	}
 	return nil
+}
+
+func allowAutomationWrite(w http.ResponseWriter, r *http.Request) bool {
+	if sameOriginRequest(r) {
+		return true
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(api.ErrorResponse{Error: "cross-origin automation request rejected"})
+	return false
 }

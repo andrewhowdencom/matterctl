@@ -25,6 +25,7 @@
           <h1>Automations<span class="title-dot">.</span></h1>
           <p class="intro-copy">Choose which endpoints trigger each automation and which ones it controls.</p>
         </div>
+        <button id="add-automation" class="primary-button" type="button">Add automation</button>
       </section>
       <section class="inventory" aria-labelledby="list-title">
         <div class="section-heading">
@@ -40,14 +41,22 @@
   <dialog id="binding-editor" aria-labelledby="edit-title">
     <form>
       <header>
-        <p class="eyebrow">Edit bindings</p>
+        <p class="eyebrow" id="edit-step"></p>
         <h2 id="edit-title"></h2>
-        <p class="field-help">Changes apply on the next trigger. Clearing a role leaves it unbound until you reconnect it.</p>
+        <p class="field-help" id="edit-help"></p>
       </header>
+      <div id="details" hidden>
+        <label>Name<input id="automation-name" placeholder="Bedroom lights" maxlength="150" required></label>
+        <label>Automation ID<input id="automation-id" spellcheck="false" autocapitalize="off" maxlength="96" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" aria-describedby="id-help" required></label>
+        <p id="id-help" class="field-help">Use a unique ID for history and pauses. Start with a letter or number and use only letters, numbers, hyphens and underscores.</p>
+        <label>Type<select id="automation-type" required></select></label>
+        <div id="parameters"></div>
+      </div>
       <div id="roles"></div>
       <p class="binding-error" role="alert" hidden></p>
       <footer>
-        <button type="button" class="text-button">Cancel</button>
+        <button type="button" class="text-button" id="cancel">Cancel</button>
+        <button type="button" class="text-button" id="back" hidden>Back</button>
         <button type="submit" class="primary-button" disabled>Save bindings</button>
       </footer>
     </form>

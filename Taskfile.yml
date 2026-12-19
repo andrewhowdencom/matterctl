@@ -60,17 +60,16 @@ tasks:
       - sudo podman build --tag localhost/matterctl:latest --file Containerfile .
 
   automation:example:
-    desc: Install unbound example automations and definitions in an empty XDG setup
+    desc: Install example definitions for creating automations in the browser
     cmds:
       - |
         root="${XDG_CONFIG_HOME:-$HOME/.config}/matterctl"
-        if test -e "$root/config.yaml" || test -e "$root/automations"; then
-          echo "Existing configuration. Merge examples/config.yaml manually." >&2
+        if test -e "$root/automations"; then
+          echo "Existing definitions directory. Copy the desired .star files manually." >&2
           exit 1
         fi
         install -d -m 0755 "$root/automations"
         install -m 0644 examples/*.star "$root/automations/"
-        install -m 0644 examples/config.yaml "$root/config.yaml"
 
   install:
     desc: Validate, mount automations and history, install the Quadlet, and restart matterctl
@@ -86,13 +85,6 @@ tasks:
           *:*) echo "automation directory cannot contain a colon" >&2; exit 1 ;;
         esac
         install -d -m 0755 "$automation_dir"
-        config="$(dirname "$automation_dir")/config.yaml"
-        if test -f "$config"; then
-          ./bin/matterctl --config "$config" automation check
-        elif test -n "$(find "$automation_dir" -maxdepth 1 -name '*.star' -print -quit)"; then
-          echo "Migrate saved Starlark rules to config.yaml before deploying." >&2
-          exit 1
-        fi
       - task: container:build
       - sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/matterctl
       - |
@@ -100,16 +92,17 @@ tasks:
         generated="$(mktemp)"
         trap 'rm -f "$generated"' EXIT
         config="$(dirname "$automation_dir")/config.yaml"
+        set --
         if test -f "$config"; then
-          sudo podman run --rm --network=none --read-only \
-            -v "$automation_dir:/config/matterctl/automations:ro" \
-            -v "$config:/config/matterctl/config.yaml:ro" \
-            -v /var/lib/matterctl:/var/lib/matterctl:ro \
-            -e XDG_CONFIG_HOME=/config -e MATTERCTL_HISTORY_PATH=/var/lib/matterctl/history.db \
-            localhost/matterctl:latest automation check
+          set -- -v "$config:/config/matterctl/config.yaml:ro"
         else
           config=""
         fi
+        sudo podman run --rm --network=none --read-only \
+          -v "$automation_dir:/config/matterctl/automations:ro" "$@" \
+          -v /var/lib/matterctl:/var/lib/matterctl:ro \
+          -e XDG_CONFIG_HOME=/config -e MATTERCTL_HISTORY_PATH=/var/lib/matterctl/history.db \
+          localhost/matterctl:latest automation check
         awk -v source="$automation_dir" -v config="$config" '
           /^\[Container\]$/ {
             print

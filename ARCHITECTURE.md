@@ -37,7 +37,7 @@ inspection, event filtering, and control. It writes supported Matter NodeLabel
 attributes and confirms them with a fresh read. Numeric node and endpoint IDs
 remain available for disambiguation. Matter Server owns label persistence.
 
-The CLI reads `automations` from the application configuration. Each ID
+The CLI reads `automations` from `automations.yaml`. Each ID
 instantiates either a built-in Go definition or a named Starlark file
 from the definition directory. The definition declares its endpoint roles,
 required capabilities, parameters and subscriptions. Both implementations
@@ -51,12 +51,21 @@ replaying past triggers. A broken definition fails its instances independently.
 Duplicate or malformed IDs prevent loading the configuration. The browser
 renders configured relationships from the manager even before a rule fires.
 
-The service owns `bindings.yaml` beside the history database. This file maps
-instance IDs to role names and ordered endpoint lists. A missing file or
-role leaves the corresponding inputs unbound. Definitions declare the
-roles, so an instance remains editable with no assignments. Both CLI
-previews and the service load the same format. The main configuration
-rejects inline endpoint assignments.
+The service owns `automations.yaml` beside the history database. Each entry
+in the ordered list holds the ID, name, type, parameters and an optional
+mapping of roles to ordered endpoint lists. The first service start with
+legacy settings joins instances from the read-only configuration to saved
+assignments by ID. If the default `automations.yaml` is absent, it imports
+`bindings.yaml` and leaves the original intact. Explicit file paths stay
+in use with a backup before in-place conversion. Preview commands perform
+the same join in memory. Matching legacy entries are tolerated
+until the operator removes them.
+
+The browser discovers types from the built-ins and regular Starlark files.
+Preview runs registration to discover missing parameters and endpoint roles.
+Creation validates the supplied parameters and endpoints again. The manager
+keeps an inventory and occupancy baseline even when no instances exist,
+so new instances can start immediately without replaying past triggers.
 
 An edit checks the revision and endpoint capabilities, registers a
 replacement engine against the current inventory, then atomically replaces
