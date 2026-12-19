@@ -1,38 +1,33 @@
 package automation
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestLoadDirectoryOrdersProgramsAndRejectsInvalidFile(t *testing.T) {
-	directory := t.TempDir()
-	for name, source := range map[string]string{
-		"b.star": `light = device("1", endpoint=1)
-button = device("2")
-on(short_press(button, endpoint=9), lambda event: [toggle(light)])`,
-		"a.star": `light = device("1", endpoint=1)
-button = device("2")
-on(short_press(button, endpoint=7), lambda event: [power(light, "on")])`,
-		"ignored.txt": `bad`,
-	} {
-		if err := os.WriteFile(filepath.Join(directory, name), []byte(source), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	programs, err := LoadDirectory(t.Context(), directory)
-	if err != nil || len(programs) != 2 || filepath.Base(programs[0].Filename) != "a.star" || filepath.Base(programs[1].Filename) != "b.star" {
-		t.Fatalf("programs = %+v, %v", programs, err)
-	}
-	if err := os.WriteFile(filepath.Join(directory, "c.star"), []byte(`on(1, 2)`), 0o600); err != nil {
+func TestLoadPrograms(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bad.star"), []byte("this is not valid !!!"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadDirectory(t.Context(), directory); err == nil {
-		t.Fatal("invalid program was accepted")
+	good := buttonConfig()
+	invalid := buttonConfig()
+	invalid.ID = "invalid"
+	invalid.Inputs["button"] = endpoint("2", 0)
+	programs, err := LoadPrograms(t.Context(), dir, []Config{{ID: "broken", Type: "bad"}, good, invalid, {ID: "traversal", Type: "../elsewhere"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if absent, err := LoadDirectory(context.Background(), filepath.Join(directory, "missing")); err != nil || len(absent) != 0 {
-		t.Fatalf("missing directory: %+v, %v", absent, err)
+	for i, p := range programs {
+		if (p.Engine != nil) != (i == 1) || (p.Info.Error == "") != (i == 1) {
+			t.Fatalf("program %d: %+v", i, p)
+		}
+	}
+	if _, err := LoadPrograms(t.Context(), dir, []Config{good, good}); err == nil {
+		t.Fatal("duplicate id accepted")
+	}
+	if _, err := LoadPrograms(t.Context(), dir, []Config{{ID: "../id"}}); err == nil {
+		t.Fatal("invalid id accepted")
 	}
 }

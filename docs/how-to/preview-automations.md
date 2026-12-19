@@ -1,181 +1,130 @@
-# Configure and preview automation rules
+# Configure and preview automations
 
-Place `.star` files in `${XDG_CONFIG_HOME:-$HOME/.config}/matterctl/automations`.
-`matterctl serve` loads every file in lexical order at startup and executes
-matching actions. The directory may be absent if no automations are enabled.
-Each file registers independent rules; edits take effect after a service
-restart. The configured directory can be changed with
-`--automation.directory` or `MATTERCTL_AUTOMATION_DIRECTORY`.
+A definition describes behaviour. Each entry under `automations` in
+`$XDG_CONFIG_HOME/matterctl/config.yaml` (usually
+`~/.config/matterctl/config.yaml`) binds that behaviour to your endpoints.
+Edit the configuration and restart the service to apply changes.
 
-The scroll-wheel BILRESA example binds Den Scroll Wheel to Den Light. The three
-LED groups select colour, white temperature, and brightness. In any group, a
-single wheel click toggles each light, a double click sets night mode at 1%
-and the light's warmest colour temperature, and a long press sets it to 100%
-at 4000 K. Each wheel step changes hue by 12 degrees, white
-temperature by 150 K, or brightness by five percentage points. Group 3 retains
-the existing brightness mapping on endpoints 7, 8, and 9. The current Den
-Scroll Wheel inventory reports groups 1 and 2 on endpoints 1–3 and 4–6.
-Confirm endpoint numbers with `matterctl event watch --device "Den Scroll Wheel"`
-when binding another switch. To enable the example on the installed host:
+## Bind a button
 
-```sh
-task automation:example
-task install
+This complete example needs no script. A short release on endpoint 1 of
+node 26 switches on both targets. Use your own node IDs and endpoints.
+
+```yaml
+automations:
+  - id: bedroom-on
+    name: Bedroom on
+    type: button-power
+    inputs:
+      button: {device: 26, endpoint: 1}
+      targets:
+        - {device: Bedroom Light, endpoint: 1}
+        - {device: 14, endpoint: 1}
+    parameters:
+      power: "on"
 ```
 
-`task install` checks the saved programs, builds the image, mounts the host's
-XDG automation directory read-only inside the container, and restarts the
-service. The container reads the files at `/config/matterctl/automations`.
-`task build` alone updates only the local CLI binary. An existing saved copy
-is not replaced when the repository example changes. After changing a saved
-program, run `./bin/matterctl automation check` and `sudo systemctl restart
-matterctl.service`. To remove the example, delete its saved file and restart.
-When replacing the earlier `bilresa-den.star`, remove that saved file before
-restarting so both rules do not respond to the same wheel events.
+Use `matterctl device list`, `matterctl device inspect 26` and
+`matterctl event watch --device 26` to identify the endpoints. Press each
+button and check which endpoint reports the gesture. Add a second instance
+with its own ID, the other button endpoint and `power: "off"` to switch off.
 
-To control a whole room, pass a list of `(light selector, endpoint)` pairs to
-`bind_room` in [`bilresa-scroll-wheel-lights.star`](../../examples/bilresa-scroll-wheel-lights.star):
+- **id** identifies the instance in history and saved pauses. Use a unique
+  stable ID of 1–96 letters, digits, underscores or hyphens starting with
+  a letter or digit. Changing it creates a new identity.
+- **name** is optional and appears in the browser. It defaults to the ID.
+- **type** selects the built-in `button-power` or the base name of a
+  Starlark file without `.star`. Only configured definitions run.
+- **inputs** supplies individual endpoints or nonempty lists. A device is
+  a numeric node ID or an exact, unique Matter node label. A label stays
+  pinned to the first resolved node until restart. Use IDs to keep identity
+  across restarts. Update the configuration after replacing a node.
+- **parameters** supplies values specific to that behaviour. A definition
+  decides which events to subscribe to.
 
-```python
-bind_room("ROOM_BILRESA", [("CEILING_LIGHT", 1), ("TABLE_LIGHT", 1)])
-```
+## Migrate saved rules
 
-Each switch and light selector may be an exact Matter label or node ID. A
-separate rule is registered for each light, so one light failing does not stop
-the remaining lights receiving the same event. Commands run sequentially, and
-an individual single-click toggle reverses each light's current power state.
-If the lights start in mixed on/off states, a single click keeps them mixed;
-double click or long press brings them into the same power state. Colour
-scrolling requires each light to advertise hue-and-saturation control;
-temperature and
-brightness scrolling likewise require their corresponding Matter commands.
-Relative temperature is limited to each light's reported physical range.
+Back up your existing configuration and scripts. Previously, every
+`.star` file registered rules at startup. Move each household-specific
+device selection and endpoint number into `config.yaml`. The old `device()`
+function is no longer available. Existing history keeps the old filenames.
+Before switching over, check for paused files and omit their instances
+until you want to enable them. File pauses do not transfer to new IDs.
 
-For the separate two button BILRESA, copy
-[`bilresa-two-button-lights.star`](../../examples/bilresa-two-button-lights.star)
-to the automation directory after replacing the room placeholders. Each
-`bind_room(button_selector, on_endpoint, off_endpoint, lights)` call connects
-one switch to a list of lights. Additional calls can connect more rooms. Inspect
-the two button switch and observe its events to identify which endpoint is On
-and which is Off; do not use the scroll wheel example's endpoints. A short
-release powers all listed lights on or off. Holding On powers them on at 100%
-and 4000 K. Holding Off powers them on at 1% and each light's advertised
-warmest colour temperature. The warmest action reads the light's physical
-maximum mired value
-when triggered. If the light does not support 4000 K or does not advertise its
-warm limit, that temperature action reports an error in the service log.
+For a new setup, `task automation:example` copies the example definitions
+and configuration. For an existing setup, merge the relevant entries from
+[config.yaml](../../examples/config.yaml) and copy the matching definitions
+to `~/.config/matterctl/automations/`. Replace the sample selectors.
 
-To configure it on the installed host, first run `./bin/matterctl device list`
-to find node IDs and light endpoints. Use `./bin/matterctl event watch` while
-pressing each button to find its Switch event endpoint. Then:
+| Behaviour | Definition and bindings |
+| --- | --- |
+| Two buttons | Two built-in short-release instances and two [long-press presets](../../examples/bilresa-two-button-lights.star). One hold sets 100% and 4000 K. The other sets 1% at the warmest supported temperature. |
+| Scroll wheel | [Wheel controls](../../examples/bilresa-scroll-wheel-lights.star) bind up, down and button for each of three groups. Each step changes hue by 12°, temperature by 150 K or brightness by five percentage points. Single click toggles each target. Double click sets night mode and hold restores bright light. |
+| Presence | [Presence](../../examples/den-presence.star) turns power on and off on occupancy transitions. Initial and reconnect snapshots only establish a baseline. The sensor controls the hold time. |
+| Combined example | [Alternative configuration](../../examples/combined.yaml) uses [den.star](../../examples/den.star) for a daytime preset on occupancy, brightness steps and immediate toggle. Avoid overlapping controls for the same gesture. |
 
-```sh
-automation_dir="${XDG_CONFIG_HOME:-$HOME/.config}/matterctl/automations"
-mkdir -p "$automation_dir"
-cp examples/bilresa-two-button-lights.star "$automation_dir/"
-${EDITOR:-vi} "$automation_dir/bilresa-two-button-lights.star"
-task install
-```
+The default definition directory can be changed with `automation.directory`
+in YAML, `--automation.directory` or `MATTERCTL_AUTOMATION_DIRECTORY`.
+Relative YAML paths resolve beside the configuration file. The Quadlet
+mounts `config.yaml` and the `automations/` directory read-only. Keep custom
+directories under that directory for deployment, for example
+`automation.directory: automations/definitions` using nested YAML keys.
+The container user must be able to read these files.
 
-Replace `ROOM_1_BILRESA`, `ROOM_1_LIGHT`, and the sample endpoint numbers in
-the saved file before `task install`. Add one `bind_room(...)` call per room.
-`task install` validates the saved rules, rebuilds the service, and restarts it.
-
-The `automation check`, `replay`, and `watch` commands inspect proposed actions
-without sending commands. Build a local CLI and check or preview a file:
+## Preview without sending commands
 
 ```sh
 task build
+./bin/matterctl --config examples/config.yaml --automation.directory examples automation check
 ./bin/matterctl automation check
-./bin/matterctl automation check examples/bilresa-scroll-wheel-lights.star
-./bin/matterctl automation watch examples/bilresa-scroll-wheel-lights.star
-```
-
-`check` with no file validates every saved program. `watch` connects to the
-running service and displays one line for each matching rule. You can also
-record the projected event stream and replay it while editing rules:
-
-```sh
+./bin/matterctl automation watch bedroom-on
 ./bin/matterctl event watch --output json > events.ndjson
-# Press Ctrl-C after exercising the devices.
-./bin/matterctl automation replay examples/bilresa-scroll-wheel-lights.star events.ndjson
-./bin/matterctl automation replay examples/bilresa-scroll-wheel-lights.star events.ndjson --output json
+# Stop recording after pressing the button.
+./bin/matterctl automation replay bedroom-on events.ndjson --output json
 ```
 
-Record from the start of a watch session: its first event is an inventory
-snapshot that resolves device names and establishes occupancy state. The rule
-file's labels must exactly match Matter labels. Use a node ID if a device has
-no label or several nodes share the same label. `check` validates Starlark
-syntax and rule registration; `watch` and `replay` also resolve devices and
-endpoints against inventory. These commands do not verify that a target
-advertises the commands needed to carry out an action.
+`check` validates registration and configuration without inventory. Pass
+an instance ID to check just one. Record from the beginning of a watch so
+the first frame includes the inventory. Preview runs the same evaluator
+as the service, independently of live pauses. Use `task install` to build,
+mount and start the updated service on the host.
 
-For Den Light and the FP300 presence sensor, save
-[`den-presence.star`](../../examples/den-presence.star) in the automation
-directory. It powers the light on when occupancy begins and off when occupancy
-clears. It does not change brightness or colour. The sensor's own occupancy
-hold time determines how long the light remains on after the room is vacated.
-This rule can turn the light off after a manual switch action if the sensor
-subsequently reports unoccupied.
+## Write a reusable definition
 
-```sh
-automation_dir="${XDG_CONFIG_HOME:-$HOME/.config}/matterctl/automations"
-install -D -m 0644 examples/den-presence.star "$automation_dir/den-presence.star"
-task install
-```
-
-The separate [`den.star`](../../examples/den.star) example registers three rules:
+Save the following as `presence.star` and bind a sensor and targets under
+`type: presence`. The script receives all configured targets together.
 
 ```python
-on(occupied(presence, endpoint=1), daytime)
-on(wheel_step(bilresa, up=7, down=8),
-   lambda event: [adjust_brightness(den, event.steps * 5)])
-bind_toggle(bilresa, 9, den)
+sensor = input("sensor", "occupancy")
+targets = inputs("targets", "power.on", "power.off")
+
+on(occupied(sensor), lambda event: [power(t, "on") for t in targets])
+on(unoccupied(sensor), lambda event: [power(t, "off") for t in targets])
 ```
 
-`occupied` fires when a reported occupancy state changes from false to true;
-`unoccupied` fires when it changes from true to false. An initial snapshot,
-including one that is already occupied, sets the baseline without firing.
-`short_release` fires as soon as the Matter Switch ShortRelease
-event arrives; `short_press` is a compatible alias. It can also fire during a
-double press. `single_press` and `double_press` distinguish final counts of one
-and two using MultiPressComplete, so they wait for the gesture to finish. The
-scroll-wheel room example uses these completed gestures so a double click does
-not cause a preceding toggle.
-`long_press` fires when the Switch LongPress event reaches the controller.
-`wheel_step` reacts to each ShortRelease on its two direction endpoints, before
-MultiPressComplete. Its `event.steps` is +1 for `up` and -1 for `down`.
-The older `wheel` trigger instead waits for MultiPressComplete and uses its
-reported count. That count is switch activations, not degrees of rotation or
-an absolute brightness level. The endpoint mapping and five percentage points
-per step in the example are choices for this particular BILRESA and light.
-Fast wheel input can still queue light commands because the live runner confirms
-each action before starting the next. `den.star` also shows a presence trigger
-and a three-action daytime function.
+Declare a single endpoint with `input`, a collection with `inputs` and a
+scalar with `parameter("name")`. Required capabilities include `switch`,
+`occupancy`, `power.on`, `power.off`, `power.toggle`, `brightness.set`,
+`color.temperature` and `color.hue_saturation`. Handlers can inspect
+`target.available`, `target.node_id`, `target.endpoint` and `target.power`
+(the last reported Boolean or `None` if unknown or unavailable).
 
-Handlers return a list or tuple of planned actions. A handler can call a
-function that builds actions for a reusable device pair. Available actions are
-`power(light, "on"|"off")`, `toggle(light)`, `brightness(light, percent)`,
-`adjust_brightness(light, percentage_points)`,
-`colour_temperature(light, kelvin)`,
-`adjust_colour_temperature(light, kelvin_delta)`,
-`adjust_colour(light, hue_degrees)`, and
-`warmest_colour_temperature(light)`. Brightness is 1–100 percent; use
-`power(light, "off")` to turn a light off. Each target needs `device(...,
-endpoint=...)`. `adjust_colour` turns around the hue circle and raises a
-near-white saturation to full when entering colour mode. The list order
-expresses the intended action order, though this is not a transaction: if an
-action fails, later actions in that rule are skipped and earlier actions are
-not rolled back. The live runner checks
-advertised commands and reads back power, level, colour temperature, or hue after
-each command. It does not retry an action with an uncertain outcome or resolve
-conflicting rules. Runtime outcomes appear in the service log and
-[household history](inspect-activity.md). `--output json`
-emits one preview firing object per line for further inspection.
+`short_release` fires immediately, possibly during a double press.
+`single_press` and `double_press` wait for the final count. `long_press`
+fires at the hold threshold. `wheel_step(up, down)` reports +1 or −1 on
+short release. `wheel(up, down)` waits for the completed count.
 
-If a configured device disappears, its engine stops acting rather than
-retargeting its label to another node. Restart the service after updating the
-rules or commissioning state. If a script fails to load, that file is marked
-failed while healthy files remain active. `task install` checks scripts before
-restarting the service. The live event stream is not durable; use
-`matterctl history list` for persisted meaningful activity.
+Return a list or tuple of up to 32 actions. Available actions include
+`power`, `toggle`, `brightness` (1–100), `adjust_brightness`,
+`colour_temperature` (kelvin), `adjust_colour_temperature`, `adjust_colour`
+(hue degrees) and `warmest_colour_temperature`. The executor checks the
+specific command and confirms reported state.
+
+Missing, offline or incompatible endpoints remain visible in
+[Automations](inspect-activity.md). Available sources can still trigger
+the instance. Actions for unavailable targets are omitted. Each target
+endpoint processes actions in order across instances. A command failure
+stops that target's remaining actions in the current firing. Other endpoints
+progress independently. The runtime keeps at most 32 pending batches per
+endpoint and records overflow as skipped. It never retries uncertain commands
+or replays missed events on recovery.

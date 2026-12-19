@@ -3,9 +3,6 @@ const filters = document.getElementById("filters");
 const older = document.getElementById("older");
 const recording = document.getElementById("recording");
 const historyError = document.getElementById("history-error");
-const filesContainer = document.getElementById("automation-files");
-const filesError = document.getElementById("automations-error");
-
 let currentFilters = {};
 let nextCursor = 0;
 let newestID = 0;
@@ -72,6 +69,12 @@ function entryElement(entry) {
     rule: entry.rule || undefined, run_id: entry.run_id || undefined,
     details: entry.details,
   }, null, 2);
+  if (entry.file && !entry.file.endsWith(".star")) {
+    const link = document.createElement("a");
+    link.href = `/automations#instance-${encodeURIComponent(entry.file)}`;
+    link.textContent = `View automation · ${entry.file}`;
+    body.append(link);
+  }
   body.append(pre);
   if (entry.run_id) {
     const button = document.createElement("button");
@@ -182,50 +185,18 @@ async function loadDevices() {
 }
 
 async function loadAutomations() {
-  showError(filesError, "");
+  const filter = filters.elements.namedItem("file");
+  const selection = new URLSearchParams(location.search).get("file");
+  if (selection) filter.add(new Option(selection, selection, true, true));
   try {
-    const files = await api("/api/v1/automations");
-    filesContainer.replaceChildren();
-    const fileFilter = filters.elements.namedItem("file");
-    const selection = fileFilter.value;
-    fileFilter.replaceChildren(new Option("All files", ""));
-    for (const file of files) {
-      fileFilter.add(new Option(file.name, file.name));
-      const card = document.createElement("article");
-      card.className = "automation-file";
-      const text = document.createElement("div");
-      const title = document.createElement("strong");
-      title.textContent = file.name;
-      const status = document.createElement("p");
-      status.textContent = `${file.status} · ${file.rules} rules`;
-      const detail = document.createElement("small");
-      detail.textContent = file.error || (file.revision ? `Revision ${file.revision}` : "");
-      text.append(title, status, detail);
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "text-button";
-      button.textContent = file.paused ? "Resume file" : "Pause file";
-      button.addEventListener("click", async () => {
-        button.disabled = true;
-        try {
-          await api(`/api/v1/automations/${encodeURIComponent(file.name)}/pause`, {
-            method: "PUT", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ paused: !file.paused }),
-          });
-          await loadAutomations();
-          await pollHistory();
-        } catch (error) {
-          button.disabled = false;
-          showError(filesError, error.message);
-        }
-      });
-      card.append(text, button);
-      filesContainer.append(card);
+    const instances = await api("/api/v1/automations");
+    for (const item of instances) {
+      if (!item.id) continue;
+      if (item.id === selection) filter.options[1].text = item.name;
+      else filter.add(new Option(item.name, item.id));
     }
-    if (!files.length) filesContainer.textContent = "No automation files loaded.";
-    fileFilter.value = selection;
-  } catch (error) {
-    showError(filesError, error.message);
+  } catch {
+    // Keep historical queries available even if automations are disabled.
   }
 }
 
@@ -240,6 +211,7 @@ filters.addEventListener("submit", (event) => {
   }
 });
 older.addEventListener("click", () => { if (nextCursor) loadHistory("older"); });
-document.getElementById("refresh-automations").addEventListener("click", loadAutomations);
-await Promise.all([loadHistory(), loadAutomations(), loadDevices()]);
+const options = loadAutomations();
+currentFilters = filterValues();
+await Promise.all([loadHistory(), options, loadDevices()]);
 setInterval(pollHistory, 5000);

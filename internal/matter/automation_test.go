@@ -168,3 +168,27 @@ func TestAutomationRejectsUnavailableCapabilitiesBeforeCommand(t *testing.T) {
 		t.Fatalf("missing Level command: %v", err)
 	}
 }
+
+func TestControlGuardIsPerEndpoint(t *testing.T) {
+	c := &Client{}
+	release, err := c.beginControl("1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.beginControl("1", 1); !errors.Is(err, api.ErrBusy) {
+		t.Fatal("overlapping operation accepted")
+	}
+	for _, key := range []controlTarget{{"2", 1}, {"1", 2}} {
+		finish, err := c.beginControl(key.node, key.endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		finish()
+	}
+	release()
+	finish, err := c.beginControl("1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish()
+}

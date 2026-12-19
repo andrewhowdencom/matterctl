@@ -11,7 +11,7 @@ import (
 	"github.com/andrewhowdencom/matterctl/internal/server"
 )
 
-func Serve(ctx context.Context, httpAddress, matterURL, automationDirectory, historyPath string, logger *slog.Logger) error {
+func Serve(ctx context.Context, httpAddress, matterURL string, programs []automation.Program, historyPath string, logger *slog.Logger) error {
 	store, err := history.Open(historyPath)
 	historyErr := err
 	var recorder *history.Recorder
@@ -30,9 +30,9 @@ func Serve(ctx context.Context, httpAddress, matterURL, automationDirectory, his
 	if store == nil {
 		manager = automation.DisabledManager(historyErr)
 	} else {
-		manager, err = automation.NewManager(ctx, automationDirectory, store, recorder, logger)
+		manager, err = automation.NewManager(ctx, programs, store, recorder, logger)
 		if err != nil {
-			logger.Error("automations disabled", "directory", automationDirectory, "error", err)
+			logger.Error("automations disabled", "error", err)
 			manager = automation.DisabledManager(err)
 		}
 	}

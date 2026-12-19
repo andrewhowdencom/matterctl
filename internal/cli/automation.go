@@ -19,31 +19,38 @@ import (
 )
 
 func automationCommand(config *viper.Viper) *cobra.Command {
-	command := &cobra.Command{Use: "automation", Short: "Inspect, pause, and preview Starlark automation rules"}
+	command := &cobra.Command{Use: "automation", Short: "Inspect, pause, and preview automation instances"}
 	command.AddCommand(&cobra.Command{
-		Use: "list", Short: "List loaded automation files and status", Args: cobra.NoArgs,
+		Use: "list", Short: "List loaded automation instances and status", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			service, format, err := configuredClient(config)
 			if err != nil {
 				return err
 			}
-			files, err := service.Automations(cmd.Context())
+			instances, err := service.Automations(cmd.Context())
 			if err != nil {
 				return err
 			}
 			if format == "json" {
-				return printJSON(cmd.OutOrStdout(), files)
+				return printJSON(cmd.OutOrStdout(), instances)
 			}
-			if len(files) == 0 {
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), "No automation files loaded.")
+			if len(instances) == 0 {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), "No automation instances loaded.")
 				return err
 			}
-			for _, file := range files {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s status=%s rules=%d revision=%s", file.Name, file.Status, file.Rules, file.Revision); err != nil {
+			for _, item := range instances {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s (%s) status=%s rules=%d revision=%s", item.ID, item.Name, item.Status, item.Rules, item.Revision); err != nil {
 					return err
 				}
-				if file.Error != "" {
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), " error=%q", file.Error); err != nil {
+				for _, b := range item.Bindings {
+					if b.Error != "" {
+						if _, err := fmt.Fprintf(cmd.OutOrStdout(), " %s[%s/%d]=%q", b.Role, b.Device, b.Endpoint, b.Error); err != nil {
+							return err
+						}
+					}
+				}
+				if item.Error != "" {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), " error=%q", item.Error); err != nil {
 						return err
 					}
 				}
@@ -59,41 +66,44 @@ func automationCommand(config *viper.Viper) *cobra.Command {
 		paused bool
 	}{{"pause", true}, {"resume", false}} {
 		command.AddCommand(&cobra.Command{
-			Use: action.name + " <file.star>", Short: action.name + " an entire automation file", Args: cobra.ExactArgs(1),
+			Use: action.name + " <id>", Short: action.name + " an automation instance", Args: cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				service, format, err := configuredClient(config)
 				if err != nil {
 					return err
 				}
-				file, err := service.SetAutomationPaused(cmd.Context(), args[0], action.paused)
+				item, err := service.SetAutomationPaused(cmd.Context(), args[0], action.paused)
 				if err != nil {
 					return err
 				}
 				if format == "json" {
-					return printJSON(cmd.OutOrStdout(), file)
+					return printJSON(cmd.OutOrStdout(), item)
 				}
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", file.Name, file.Status)
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", item.ID, item.Status)
 				return err
 			},
 		})
 	}
 	command.AddCommand(&cobra.Command{
-		Use: "check [rules.star]", Short: "Check one file or every program in the configured directory", Args: cobra.MaximumNArgs(1),
+		Use: "check [id]", Short: "Check configured instances and their definitions", Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var count, programs int
 			if len(args) == 1 {
-				engine, err := loadAutomation(cmd.Context(), args[0])
+				engine, err := loadAutomation(cmd.Context(), config, args[0])
 				if err != nil {
 					return err
 				}
 				count, programs = engine.RuleCount(), 1
 			} else {
-				loaded, err := automation.LoadDirectory(cmd.Context(), config.GetString("automation.directory"))
+				loaded, err := configuredPrograms(cmd.Context(), config)
 				if err != nil {
 					return err
 				}
 				programs = len(loaded)
 				for _, program := range loaded {
+					if program.Info.Error != "" {
+						return fmt.Errorf("%s: %s", program.Info.ID, program.Info.Error)
+					}
 					count += program.Engine.RuleCount()
 				}
 			}
@@ -107,15 +117,15 @@ func automationCommand(config *viper.Viper) *cobra.Command {
 					Rules    int `json:"rules"`
 				}{programs, count})
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%d programs, %d rules registered\n", programs, count)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Registered %d rules across %d automation instances\n", count, programs)
 			return err
 		},
 	})
 	command.AddCommand(&cobra.Command{
-		Use: "replay <rules.star> <events.ndjson>", Short: "Preview action plans from recorded event frames", Args: cobra.ExactArgs(2),
-		Example: "  matterctl automation replay rules.star events.ndjson\n  matterctl automation replay rules.star - < events.ndjson",
+		Use: "replay <id> <events.ndjson>", Short: "Preview action plans from recorded event frames", Args: cobra.ExactArgs(2),
+		Example: "  matterctl automation replay den-presence events.ndjson\n  matterctl automation replay den-presence - < events.ndjson",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			engine, err := loadAutomation(cmd.Context(), args[0])
+			engine, err := loadAutomation(cmd.Context(), config, args[0])
 			if err != nil {
 				return err
 			}
@@ -136,9 +146,9 @@ func automationCommand(config *viper.Viper) *cobra.Command {
 		},
 	})
 	command.AddCommand(&cobra.Command{
-		Use: "watch <rules.star>", Short: "Preview action plans from the live event stream", Args: cobra.ExactArgs(1),
+		Use: "watch <id>", Short: "Preview action plans from the live event stream", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			engine, err := loadAutomation(cmd.Context(), args[0])
+			engine, err := loadAutomation(cmd.Context(), config, args[0])
 			if err != nil {
 				return err
 			}
@@ -158,8 +168,28 @@ func automationCommand(config *viper.Viper) *cobra.Command {
 	return command
 }
 
-func loadAutomation(ctx context.Context, filename string) (*automation.Engine, error) {
-	return automation.LoadFile(ctx, filename)
+func configuredPrograms(ctx context.Context, config *viper.Viper) ([]automation.Program, error) {
+	var configs []automation.Config
+	if err := config.UnmarshalKey("automations", &configs); err != nil {
+		return nil, fmt.Errorf("read automations: %w", err)
+	}
+	return automation.LoadPrograms(ctx, config.GetString("automation.directory"), configs)
+}
+
+func loadAutomation(ctx context.Context, config *viper.Viper, id string) (*automation.Engine, error) {
+	programs, err := configuredPrograms(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range programs {
+		if p.Info.ID == id {
+			if p.Info.Error != "" {
+				return nil, fmt.Errorf("%s: %s", id, p.Info.Error)
+			}
+			return p.Engine, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown automation instance %q", id)
 }
 
 func automationFormat(config *viper.Viper) (string, error) {
@@ -212,6 +242,9 @@ func previewEvent(ctx context.Context, output io.Writer, engine *automation.Engi
 				detail += fmt.Sprintf(" value=%v", action.Value)
 			}
 			parts = append(parts, detail+")")
+		}
+		for _, b := range firing.Skipped {
+			parts = append(parts, fmt.Sprintf("skipped(%s=%s/%d reason=%q)", b.Role, b.Device, b.Endpoint, b.Error))
 		}
 		steps := ""
 		if firing.Signal.Kind == "wheel.turn" {

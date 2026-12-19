@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -35,6 +36,13 @@ func NewCommand() (*cobra.Command, error) {
 			if err := readConfig(config, configFile); err != nil {
 				return err
 			}
+			// Resolve a relative YAML path beside config.yaml, including in the container.
+			const key = "automation.directory"
+			if config.InConfig(key) && !cmd.Flags().Changed(key) && os.Getenv("MATTERCTL_AUTOMATION_DIRECTORY") == "" {
+				if path := config.GetString(key); !filepath.IsAbs(path) {
+					config.Set(key, filepath.Join(filepath.Dir(config.ConfigFileUsed()), path))
+				}
+			}
 			var level slog.Level
 			if err := level.UnmarshalText([]byte(config.GetString("log.level"))); err != nil {
 				return fmt.Errorf("invalid log level: %w", err)
@@ -65,7 +73,11 @@ func NewCommand() (*cobra.Command, error) {
 		Example: "  matterctl serve\n  matterctl serve --http.address 127.0.0.1:8081",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.Serve(cmd.Context(), config.GetString("http.address"), config.GetString("matter.url"), config.GetString("automation.directory"), config.GetString("history.path"), logger)
+			programs, err := configuredPrograms(cmd.Context(), config)
+			if err != nil {
+				return err
+			}
+			return app.Serve(cmd.Context(), config.GetString("http.address"), config.GetString("matter.url"), programs, config.GetString("history.path"), logger)
 		},
 	}
 	serve.Flags().String("http.address", ":8081", "HTTP listen address (MATTERCTL_HTTP_ADDRESS)")

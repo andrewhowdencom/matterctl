@@ -53,16 +53,16 @@ func (c *Client) HistoryEntry(ctx context.Context, id int64) (api.HistoryEntry, 
 	return entry, err
 }
 
-func (c *Client) Automations(ctx context.Context) ([]api.AutomationFile, error) {
-	var files []api.AutomationFile
-	err := c.getJSON(ctx, "list-automations", api.AutomationsPath, nil, &files)
-	return files, err
+func (c *Client) Automations(ctx context.Context) ([]api.Automation, error) {
+	var instances []api.Automation
+	err := c.getJSON(ctx, "list-automations", api.AutomationsPath, nil, &instances)
+	return instances, err
 }
 
-func (c *Client) SetAutomationPaused(ctx context.Context, file string, paused bool) (api.AutomationFile, error) {
-	var result api.AutomationFile
+func (c *Client) SetAutomationPaused(ctx context.Context, id string, paused bool) (api.Automation, error) {
+	var result api.Automation
 	err := c.requestJSON(ctx, "pause-automation", http.MethodPut,
-		api.AutomationsPath+"/"+url.PathEscape(file)+"/pause", nil,
+		api.AutomationsPath+"/"+url.PathEscape(id)+"/pause", nil,
 		struct {
 			Paused bool `json:"paused"`
 		}{paused}, &result, c.timeout)

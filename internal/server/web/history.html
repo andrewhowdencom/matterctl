@@ -16,14 +16,14 @@
         <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
         <span>matterctl</span>
       </a>
-      <nav aria-label="Main navigation"><a href="/">Devices</a> <a href="/history" aria-current="page">History &amp; automations</a></nav>
+      <nav aria-label="Main navigation"><a href="/">Devices</a> <a href="/automations">Automations</a> <a href="/history" aria-current="page">History</a></nav>
     </header>
     <main>
       <section class="intro">
         <div>
           <p class="eyebrow">Household activity</p>
           <h1>History<span class="title-dot">.</span></h1>
-          <p class="intro-copy">Meaningful changes matterctl observed and actions it took. The last seven days appear by default; older records remain available.</p>
+          <p class="intro-copy">Meaningful changes matterctl observed and actions it took. The last seven days appear by default. Older records remain available.</p>
         </div>
       </section>
       <section class="activity-section" aria-labelledby="history-title">
@@ -36,11 +36,12 @@
           <label>Until <input name="until" type="datetime-local"></label>
           <label>Device <input name="device" list="known-devices" placeholder="Node ID"></label>
           <datalist id="known-devices"></datalist>
-          <label>Automation <select name="file"><option value="">All files</option></select></label>
+          <label>Automation <select name="file"><option value="">All automations</option></select></label>
           <label>Kind <select name="kind">
             <option value="">All kinds</option>
             <option value="device.state">State change</option>
             <option value="device.switch">Switch action</option>
+            <option value="automation.status">Automation status</option>
             <option value="automation.rule">Rule decision</option>
             <option value="automation.action">Automation action</option>
             <option value="manual.power">Manual power</option>
@@ -53,6 +54,7 @@
             <option value="failed">Failed</option>
             <option value="unknown">Unknown</option>
             <option value="paused">Paused</option>
+            <option value="skipped">Skipped</option>
             <option value="no_action">No actions</option>
           </select></label>
           <button class="primary-button" type="submit">Apply filters</button>
@@ -60,15 +62,6 @@
         <p id="history-error" class="notice" role="alert" hidden></p>
         <ol id="timeline" class="history-list" aria-live="polite"></ol>
         <button id="older" class="text-button" type="button" hidden>Older entries</button>
-      </section>
-      <section class="activity-section" aria-labelledby="automations-title">
-        <div class="section-heading">
-          <div><p class="eyebrow">Current configuration</p><h2 id="automations-title">Automations</h2></div>
-          <button id="refresh-automations" class="text-button" type="button">Refresh</button>
-        </div>
-        <p>Pausing a file stops future actions from all its rules. Inputs remain in history. Resuming does not replay missed actions.</p>
-        <p id="automations-error" class="notice" role="alert" hidden></p>
-        <div id="automation-files" class="automation-list" aria-live="polite"></div>
       </section>
     </main>
     <footer class="site-footer"><span>matterctl</span><span>Reported Matter state · Local network</span></footer>

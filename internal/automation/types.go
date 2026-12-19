@@ -17,7 +17,7 @@ type Signal struct {
 	ObservedAt time.Time  `json:"observed_at"`
 }
 
-// Action describes a requested operation. This prototype never executes it.
+// Action describes a requested operation.
 type Action struct {
 	Kind     string     `json:"kind"`
 	NodeID   api.NodeID `json:"node_id"`
@@ -26,15 +26,20 @@ type Action struct {
 }
 
 type Firing struct {
-	Rule    int      `json:"rule"`
-	Signal  Signal   `json:"signal"`
-	Actions []Action `json:"actions"`
+	Rule    int           `json:"rule"`
+	Signal  Signal        `json:"signal"`
+	Actions []Action      `json:"actions"`
+	Skipped []api.Binding `json:"skipped,omitempty"`
 }
 
 type deviceRef struct {
-	selector string
-	endpoint uint16
-	resolved api.NodeID
+	role, problem, label string
+	capabilities         []string
+	power                *bool
+	source               bool
+	selector             string
+	endpoint             uint16
+	resolved             api.NodeID
 }
 
 func (r *deviceRef) String() string        { return fmt.Sprintf("device(%q)", r.selector) }
@@ -44,10 +49,9 @@ func (r *deviceRef) Truth() starlark.Bool  { return starlark.True }
 func (r *deviceRef) Hash() (uint32, error) { return 0, fmt.Errorf("device is not hashable") }
 
 type trigger struct {
-	kind     string
-	device   *deviceRef
-	endpoint uint16
-	up, down uint16
+	kind   string
+	device *deviceRef
+	down   *deviceRef
 }
 
 func (t *trigger) String() string        { return t.kind }
@@ -67,3 +71,23 @@ func (a *actionValue) Type() string          { return "action" }
 func (a *actionValue) Freeze()               {}
 func (a *actionValue) Truth() starlark.Bool  { return starlark.True }
 func (a *actionValue) Hash() (uint32, error) { return 0, fmt.Errorf("action is not hashable") }
+
+func (r *deviceRef) AttrNames() []string {
+	return []string{"available", "endpoint", "node_id", "power"}
+}
+func (r *deviceRef) Attr(name string) (starlark.Value, error) {
+	switch name {
+	case "available":
+		return starlark.Bool(r.problem == ""), nil
+	case "power":
+		if r.problem != "" || r.power == nil {
+			return starlark.None, nil
+		}
+		return starlark.Bool(*r.power), nil
+	case "endpoint":
+		return starlark.MakeInt(int(r.endpoint)), nil
+	case "node_id":
+		return starlark.String(r.resolved), nil
+	}
+	return nil, nil
+}

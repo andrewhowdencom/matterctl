@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,49 +18,81 @@ type occupancyKey struct {
 	endpoint uint16
 }
 
-// Feed consumes one projected event. Inventory establishes a baseline without
-// firing edge-triggered rules; later reports may produce preview plans.
-func (e *Engine) Feed(ctx context.Context, event api.Event) ([]Firing, error) {
+// Decode projections once for the whole stream. Each instance owns its own
+// readiness, pinned references and occupancy baseline, but shares read-only data.
+type projection struct {
+	inventory  api.Inventory
+	Device     api.Device       `json:"device"`
+	Ready      bool             `json:"ready"`
+	Path       string           `json:"path"`
+	State      *api.State       `json:"state"`
+	EndpointID uint16           `json:"endpoint_id"`
+	ClusterID  uint32           `json:"cluster_id"`
+	EventID    uint32           `json:"event_id"`
+	Data       map[string]uint8 `json:"data"`
+}
+
+func decode(event api.Event) (projection, error) {
+	var p projection
+	var out any
 	switch event.Type {
 	case "inventory":
-		var inventory api.Inventory
-		if err := json.Unmarshal(event.Data, &inventory); err != nil {
-			return nil, fmt.Errorf("decode inventory: %w", err)
-		}
-		return nil, e.applyInventory(inventory)
+		out = &p.inventory
+	case "node_added", "node_updated":
+		out = &p.Device
+	case "connection", "attribute_updated", "node_event", "endpoint_added", "endpoint_removed":
+		out = &p
+	default:
+		return p, nil
+	}
+	if err := json.Unmarshal(event.Data, out); err != nil {
+		return p, fmt.Errorf("decode %s: %w", event.Type, err)
+	}
+	return p, nil
+}
+
+// Feed consumes one projected event for watch and replay.
+func (e *Engine) Feed(ctx context.Context, event api.Event) ([]Firing, error) {
+	p, err := decode(event)
+	if err != nil {
+		return nil, err
+	}
+	return e.feed(ctx, event, &p)
+}
+
+func (e *Engine) feed(ctx context.Context, event api.Event, update *projection) ([]Firing, error) {
+	switch event.Type {
+	case "inventory":
+		e.applyInventory(update.inventory)
+		return nil, nil
 	case "connection":
-		var update struct {
-			Ready bool `json:"ready"`
-		}
-		if err := json.Unmarshal(event.Data, &update); err != nil {
-			return nil, fmt.Errorf("decode connection: %w", err)
-		}
 		if !update.Ready {
-			e.ready = false
-			e.occupancy = make(map[occupancyKey]bool)
+			e.applyInventory(api.Inventory{})
 		}
 		return nil, nil
 	case "node_removed":
-		if _, known := e.devices[event.NodeID]; known {
-			delete(e.devices, event.NodeID)
-			for _, ref := range e.references {
-				if ref.resolved == event.NodeID {
-					e.ready = false
-					return nil, fmt.Errorf("configured node %s was removed; restart the preview after updating rules", event.NodeID)
-				}
-			}
+		delete(e.devices, event.NodeID)
+		e.clearBaseline(event.NodeID)
+		e.resolve()
+		return nil, nil
+	case "node_added", "node_updated", "endpoint_added", "endpoint_removed":
+		if update.Device.NodeID != "" {
+			e.replaceDevice(update.Device)
+			e.resolve()
 		}
 		return nil, nil
 	case "attribute_updated":
 		if !e.ready {
 			return nil, nil
 		}
-		var update struct {
-			Path  string     `json:"path"`
-			State *api.State `json:"state"`
-		}
-		if err := json.Unmarshal(event.Data, &update); err != nil {
-			return nil, fmt.Errorf("decode attribute update: %w", err)
+		if d := update.Device; d.NodeID != "" {
+			old := e.devices[d.NodeID]
+			if !old.Available || !d.Available {
+				e.replaceDevice(d)
+			} else {
+				e.devices[d.NodeID] = d
+			}
+			e.resolve()
 		}
 		if update.State == nil || update.State.Name != "occupancy" {
 			return nil, nil
@@ -90,15 +123,6 @@ func (e *Engine) Feed(ctx context.Context, event api.Event) ([]Firing, error) {
 	case "node_event":
 		if !e.ready {
 			return nil, nil
-		}
-		var update struct {
-			EndpointID uint16           `json:"endpoint_id"`
-			ClusterID  uint32           `json:"cluster_id"`
-			EventID    uint32           `json:"event_id"`
-			Data       map[string]uint8 `json:"data"`
-		}
-		if err := json.Unmarshal(event.Data, &update); err != nil {
-			return nil, fmt.Errorf("decode node event: %w", err)
 		}
 		if update.ClusterID != 59 {
 			return nil, nil
@@ -152,74 +176,105 @@ func (e *Engine) Feed(ctx context.Context, event api.Event) ([]Firing, error) {
 	}
 }
 
-func (e *Engine) applyInventory(inventory api.Inventory) error {
-	e.ready = false
-	e.occupancy = make(map[occupancyKey]bool)
-	if !inventory.Ready {
-		return nil
+func (e *Engine) applyInventory(inventory api.Inventory) {
+	e.ready = inventory.Ready
+	e.devices = map[api.NodeID]api.Device{}
+	e.occupancy = map[occupancyKey]bool{}
+	for _, d := range inventory.Devices {
+		e.replaceDevice(d)
 	}
-	devices := make(map[api.NodeID]api.Device, len(inventory.Devices))
-	for _, device := range inventory.Devices {
-		devices[device.NodeID] = device
-		for _, endpoint := range device.Endpoints {
-			for _, state := range endpoint.States {
-				if state.Name != "occupancy" {
-					continue
-				}
-				var occupied bool
-				if json.Unmarshal(state.Value, &occupied) == nil {
-					e.occupancy[occupancyKey{device.NodeID, endpoint.ID}] = occupied
-				}
+	e.resolve()
+}
+
+func (e *Engine) clearBaseline(id api.NodeID) {
+	for key := range e.occupancy {
+		if key.node == id {
+			delete(e.occupancy, key)
+		}
+	}
+}
+
+func (e *Engine) replaceDevice(d api.Device) {
+	e.devices[d.NodeID] = d
+	e.clearBaseline(d.NodeID)
+	if !d.Available {
+		return
+	}
+	for _, ep := range d.Endpoints {
+		for _, state := range ep.States {
+			var occupied bool
+			if state.Name == "occupancy" && json.Unmarshal(state.Value, &occupied) == nil {
+				e.occupancy[occupancyKey{d.NodeID, ep.ID}] = occupied
 			}
 		}
 	}
+}
+
+func (e *Engine) resolve() {
 	for _, ref := range e.references {
-		id := ref.resolved
-		if id != "" {
-			if _, present := devices[id]; !present {
-				return fmt.Errorf("device %q (node %s) is absent; refusing to retarget", ref.selector, id)
-			}
-		} else {
-			var err error
-			id, err = resolveDevice(ref.selector, devices)
-			if err != nil {
-				return err
-			}
-		}
-		if ref.endpoint != 0 {
-			found := false
-			for _, endpoint := range devices[id].Endpoints {
-				found = found || endpoint.ID == ref.endpoint
-			}
-			if !found {
-				return fmt.Errorf("device %q has no endpoint %d", ref.selector, ref.endpoint)
-			}
+		ref.problem = e.problem(ref)
+	}
+}
+
+func (e *Engine) problem(ref *deviceRef) string {
+	if !e.ready {
+		return "Waiting for inventory"
+	}
+	// Pin a label to its first unambiguous node for the lifetime of this instance.
+	if ref.resolved == "" {
+		id, err := resolveDevice(ref.selector, e.devices)
+		if err != nil {
+			return err.Error()
 		}
 		ref.resolved = id
 	}
-	for _, rule := range e.rules {
-		t := rule.trigger
-		device := devices[t.device.resolved]
-		if t.kind == "wheel.turn" || t.kind == "wheel.step" {
-			if !hasEndpoint(device, t.up) || !hasEndpoint(device, t.down) {
-				return fmt.Errorf("wheel source %q requires endpoints %d and %d", t.device.selector, t.up, t.down)
-			}
-		} else if !hasEndpoint(device, t.endpoint) {
-			return fmt.Errorf("trigger source %q has no endpoint %d", t.device.selector, t.endpoint)
-		}
+	d, ok := e.devices[ref.resolved]
+	if !ok {
+		return "Node missing"
 	}
-	e.devices = devices
-	e.ready = true
-	return nil
+	ref.label = d.Label
+	if !d.Available {
+		return "Offline"
+	}
+	for _, ep := range d.Endpoints {
+		if ep.ID != ref.endpoint {
+			continue
+		}
+		ref.power = ep.Power
+		for _, capability := range ref.capabilities {
+			if !supports(ep, capability) {
+				return "Missing capability " + capability
+			}
+		}
+		return ""
+	}
+	return "Endpoint missing"
 }
 
-func hasEndpoint(device api.Device, id uint16) bool {
-	for _, endpoint := range device.Endpoints {
-		if endpoint.ID == id {
-			return true
-		}
+func supports(ep api.Endpoint, capability string) bool {
+	switch capability {
+	case "switch", "occupancy":
+		return slices.ContainsFunc(ep.ServerClusters, func(c api.Cluster) bool {
+			return capability == "switch" && c.ID == 59 || capability == "occupancy" && c.ID == 1030
+		})
+	default:
+		return slices.Contains(ep.Capabilities, capability)
 	}
-	return false
+}
+
+func (r *deviceRef) binding() api.Binding {
+	return api.Binding{
+		Role: r.role, Device: r.selector, NodeID: r.resolved, Label: r.label, Endpoint: r.endpoint,
+		Capabilities: r.capabilities, Source: r.source, Error: r.problem,
+	}
+}
+
+func (e *Engine) bindings() []api.Binding {
+	result := make([]api.Binding, 0, len(e.references))
+	for _, r := range e.references {
+		result = append(result, r.binding())
+	}
+	return result
 }
 
 func resolveDevice(selector string, devices map[api.NodeID]api.Device) (api.NodeID, error) {
@@ -246,42 +301,45 @@ func resolveDevice(selector string, devices map[api.NodeID]api.Device) (api.Node
 	return found, nil
 }
 
+func (r *deviceRef) matches(s Signal) bool {
+	return r != nil && r.problem == "" && r.resolved == s.NodeID && r.endpoint == s.Endpoint
+}
+
 func (e *Engine) fire(ctx context.Context, signal Signal) ([]Firing, error) {
 	var firings []Firing
 	for index, rule := range e.rules {
-		trigger := rule.trigger
-		if trigger.device.resolved != signal.NodeID || trigger.kind != signal.Kind {
+		t := rule.trigger
+		if t.kind != signal.Kind {
 			continue
 		}
-		matched := trigger.endpoint == signal.Endpoint
-		if signal.Kind == "wheel.turn" || signal.Kind == "wheel.step" {
-			matched = trigger.up == signal.Endpoint || trigger.down == signal.Endpoint
-			if trigger.down == signal.Endpoint {
-				signal.Steps = -positive(signal.Steps)
-			} else {
-				signal.Steps = positive(signal.Steps)
-			}
-		}
-		if !matched {
+		event := signal
+		if t.down.matches(event) {
+			event.Steps = -event.Steps
+		} else if !t.device.matches(event) {
 			continue
 		}
-		actions, err := e.plan(ctx, rule.handler, signal)
+		plan, err := rule.handler(ctx, event)
 		if err != nil {
 			return nil, fmt.Errorf("rule %d: %w", index+1, err)
 		}
-		firings = append(firings, Firing{Rule: index + 1, Signal: signal, Actions: actions})
+		firing := Firing{Rule: index + 1, Signal: event, Actions: []Action{}}
+		skipped := map[*deviceRef]bool{}
+		for _, a := range plan {
+			if a.device.problem != "" {
+				if !skipped[a.device] {
+					firing.Skipped = append(firing.Skipped, a.device.binding())
+					skipped[a.device] = true
+				}
+				continue
+			}
+			firing.Actions = append(firing.Actions, Action{Kind: a.kind, NodeID: a.device.resolved, Endpoint: a.device.endpoint, Value: a.value})
+		}
+		firings = append(firings, firing)
 	}
 	return firings, nil
 }
 
-func positive(value int) int {
-	if value < 0 {
-		return -value
-	}
-	return value
-}
-
-func (e *Engine) plan(ctx context.Context, handler starlark.Callable, signal Signal) ([]Action, error) {
+func plan(ctx context.Context, handler starlark.Callable, signal Signal) ([]*actionValue, error) {
 	thread := &starlark.Thread{Name: "automation handler"}
 	thread.SetMaxExecutionSteps(10_000)
 	stop := context.AfterFunc(ctx, func() { thread.Cancel("handler canceled") })
@@ -308,16 +366,13 @@ func (e *Engine) plan(ctx context.Context, handler starlark.Callable, signal Sig
 	if len(values) > 32 {
 		return nil, fmt.Errorf("handler returned more than 32 actions")
 	}
-	actions := make([]Action, 0, len(values))
+	actions := make([]*actionValue, 0, len(values))
 	for _, value := range values {
 		planned, ok := value.(*actionValue)
 		if !ok {
 			return nil, fmt.Errorf("handler returned %s instead of an action", value.Type())
 		}
-		if planned.device.resolved == "" {
-			return nil, fmt.Errorf("action target %q is unresolved", planned.device.selector)
-		}
-		actions = append(actions, Action{Kind: planned.kind, NodeID: planned.device.resolved, Endpoint: planned.device.endpoint, Value: planned.value})
+		actions = append(actions, planned)
 	}
 	return actions, nil
 }

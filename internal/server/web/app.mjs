@@ -544,7 +544,7 @@ function focusCard(device, stale, lastActions, ui, sendControl) {
   for (const [name, value] of [["Node ID", device.node_id], ["Matter label", device.label || "None"], ["Product", device.product || "Unknown"], ["Vendor", device.vendor || "Unknown"]]) {
     facts.append(element("dt", "", name), element("dd", "", value));
   }
-  details.append(facts);
+  details.append(facts, relationshipList(ui.instances, device.node_id));
   for (const endpoint of endpoints) {
     const block = element("div", "endpoint-detail");
     block.append(element("h5", "", `Endpoint ${endpoint.id}`));
@@ -607,6 +607,31 @@ function matterColor(endpoint) {
     return Math.round(255 * (1 - s * Math.max(Math.min(k - 3, 9 - k, 1), -1)));
   };
   return `#${[f(0), f(8), f(4)].map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function relationships(instances, nodeID) {
+  return instances.flatMap(item => {
+    const bindings = (item.bindings || []).filter(binding => binding.node_id === nodeID);
+    if (!bindings.length) return [];
+    const roles = bindings.map(b => b.role.replaceAll("_", " ") + " · endpoint " + b.endpoint);
+    return [{ id: item.id, name: item.name, status: item.status, roles }];
+  });
+}
+
+function relationshipList(instances, nodeID) {
+  const section = element("div", "endpoint-detail relationships");
+  section.append(element("strong", "", "Automations"));
+  if (!instances) {
+    section.append(element("p", "", "Automation status unavailable"));
+    return section;
+  }
+  for (const item of relationships(instances, nodeID)) {
+    const link = element("a", "", item.name + " · " + item.status);
+    link.href = "/automations#instance-" + encodeURIComponent(item.id);
+    section.append(link, element("small", "", item.roles.join(", ")));
+  }
+  if (section.childElementCount === 1) section.append(element("p", "", "No bindings for this device."));
+  return section;
 }
 
 function selectNode(ui, nodeID) {
@@ -963,6 +988,24 @@ async function start() {
     }
   }
 
+  async function loadRelationships() {
+    try {
+      const response = await fetch("/api/v1/automations", { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const instances = await response.json();
+      if (JSON.stringify(instances) === JSON.stringify(ui.instances)) return;
+      ui.instances = instances;
+    } catch {
+      ui.instances = null;
+    } finally {
+      if (!closed) setTimeout(loadRelationships, 5000);
+    }
+    const section = document.querySelector(".relationships");
+    if (section && !section.contains(document.activeElement)) {
+      section.replaceWith(relationshipList(ui.instances, ui.selectedNodeID));
+    }
+  }
+  loadRelationships();
   await refresh();
   while (!closed) {
     try {

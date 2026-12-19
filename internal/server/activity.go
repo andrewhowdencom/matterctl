@@ -60,21 +60,21 @@ func addActivityRoutes(mux *http.ServeMux, o options, logger *slog.Logger) {
 	mux.HandleFunc("GET "+api.AutomationsPath, func(w http.ResponseWriter, r *http.Request) {
 		ctx, span := requestSpan(r, o, "list-automations", api.AutomationsPath)
 		defer span.End()
-		var files []api.AutomationFile
+		var instances []api.Automation
 		err := api.ErrUnavailable
 		if o.automations != nil {
-			files, err = o.automations.Automations(ctx)
+			instances, err = o.automations.Automations(ctx)
 		}
 		if err != nil {
 			jsonResponse(w, logger, span, api.ErrorResponse{Error: err.Error()}, err)
 			return
 		}
-		if files == nil {
-			files = []api.AutomationFile{}
+		if instances == nil {
+			instances = []api.Automation{}
 		}
-		jsonResponse(w, logger, span, files, nil)
+		jsonResponse(w, logger, span, instances, nil)
 	})
-	mux.HandleFunc("PUT "+api.AutomationsPath+"/{file}/pause", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PUT "+api.AutomationsPath+"/{id}/pause", func(w http.ResponseWriter, r *http.Request) {
 		ctx, span := requestSpan(r, o, "pause-automation", api.AutomationsPath)
 		defer span.End()
 		if !sameOriginRequest(r) {
@@ -85,19 +85,19 @@ func addActivityRoutes(mux *http.ServeMux, o options, logger *slog.Logger) {
 			return
 		}
 		paused, err := readPauseRequest(w, r)
-		var file api.AutomationFile
+		var item api.Automation
 		if err == nil {
 			if o.automations == nil {
 				err = api.ErrUnavailable
 			} else {
-				file, err = o.automations.SetAutomationPaused(ctx, r.PathValue("file"), paused)
+				item, err = o.automations.SetAutomationPaused(ctx, r.PathValue("id"), paused)
 			}
 		}
 		if err != nil {
 			jsonResponse(w, logger, span, api.ErrorResponse{Error: err.Error()}, err)
 			return
 		}
-		jsonResponse(w, logger, span, file, nil)
+		jsonResponse(w, logger, span, item, nil)
 	})
 }
 

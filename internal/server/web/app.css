@@ -200,3 +200,12 @@ a:focus-visible { outline: 3px solid #71a682; outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   .loading-pulse { animation: none; }
 }
+
+.relationships { display: grid; gap: .35rem; }
+.relationships a { color: #345e41; font-weight: 650; margin-top: .5rem; }
+.relationships small { color: #536859; }
+@media (max-width: 540px) {
+  .site-header { flex-direction: column; height: auto; gap: .75rem; align-items: start; padding: 1rem 0; }
+  .site-header nav { justify-content: start; }
+  .site-header nav a { padding: .45rem 0; }
+}

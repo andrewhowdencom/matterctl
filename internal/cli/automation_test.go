@@ -16,9 +16,21 @@ func TestAutomationReplayPreviewsWithoutService(t *testing.T) {
 	directory := t.TempDir()
 	rules := filepath.Join(directory, "rules.star")
 	if err := os.WriteFile(rules, []byte(`
-den = device("Den Light", endpoint=1)
-button = device("2")
-on(short_press(button, endpoint=9), lambda event: [toggle(den)])
+den = input("light","power.toggle")
+button = input("button","switch")
+on(short_release(button), lambda event: [toggle(den)])
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(config, []byte(`automation:
+  directory: .
+automations:
+  - id: test
+    type: rules
+    inputs:
+      light: {device: Den Light, endpoint: 1}
+      button: {device: 2, endpoint: 9}
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -30,8 +42,8 @@ on(short_press(button, endpoint=9), lambda event: [toggle(den)])
 		data any
 	}{
 		{"inventory", "", api.Inventory{Ready: true, Devices: []api.Device{
-			{NodeID: "1", Label: "Den Light", Endpoints: []api.Endpoint{{ID: 1}}},
-			{NodeID: "2", Endpoints: []api.Endpoint{{ID: 9}}},
+			{NodeID: "1", Available: true, Label: "Den Light", Endpoints: []api.Endpoint{{ID: 1, Capabilities: []string{"power.toggle"}}}},
+			{NodeID: "2", Available: true, Endpoints: []api.Endpoint{{ID: 9, ServerClusters: []api.Cluster{{ID: 59}}}}},
 		}}},
 		{"node_event", "2", map[string]any{"endpoint_id": 9, "cluster_id": 59, "event_id": 3}},
 	} {
@@ -53,7 +65,7 @@ on(short_press(button, endpoint=9), lambda event: [toggle(den)])
 	var output bytes.Buffer
 	command.SetOut(&output)
 	command.SetErr(&output)
-	command.SetArgs([]string{"automation", "replay", rules, recording})
+	command.SetArgs([]string{"--config", config, "automation", "replay", "test", recording})
 	if err := command.Execute(); err != nil {
 		t.Fatal(err)
 	}

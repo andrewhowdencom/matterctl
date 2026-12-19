@@ -2,16 +2,11 @@ package automation
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,16 +21,18 @@ type PauseStore interface {
 
 type ActivityRecorder interface{ Record(api.HistoryEntry) }
 
-type managedFile struct {
-	info   api.AutomationFile
-	engine *Engine
+type instance struct {
+	info       api.Automation
+	engine     *Engine
+	pauseEpoch uint64
+	epoch      map[target]uint64
 }
 
-// Manager keeps runtime file status and durable file-level pause state.
+// Manager keeps runtime binding health and durable instance pauses.
 type Manager struct {
 	mu           sync.RWMutex
-	files        []*managedFile
-	byName       map[string]*managedFile
+	instances    []*instance
+	byID         map[string]*instance
 	pauses       PauseStore
 	recorder     ActivityRecorder
 	logger       *slog.Logger
@@ -44,132 +41,142 @@ type Manager struct {
 }
 
 func DisabledManager(err error) *Manager {
-	return &Manager{byName: map[string]*managedFile{}, startupError: err.Error()}
+	return &Manager{byID: map[string]*instance{}, startupError: err.Error()}
 }
 
-func NewManager(ctx context.Context, directory string, pauses PauseStore, recorder ActivityRecorder, logger *slog.Logger) (*Manager, error) {
-	m := &Manager{byName: map[string]*managedFile{}, pauses: pauses, recorder: recorder, logger: logger}
+func NewManager(ctx context.Context, programs []Program, pauses PauseStore, recorder ActivityRecorder, logger *slog.Logger) (*Manager, error) {
+	m := &Manager{byID: map[string]*instance{}, pauses: pauses, recorder: recorder, logger: logger}
 	paused, err := pauses.PausedFiles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read persisted automation pauses: %w", err)
 	}
-	entries, err := os.ReadDir(directory)
-	if os.IsNotExist(err) {
-		return m, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read automation directory: %w", err)
-	}
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".star") {
-			continue
+	for _, p := range programs {
+		item := &instance{info: p.Info, engine: p.Engine, epoch: map[target]uint64{}}
+		id := item.info.ID
+		item.info.Paused = paused[id]
+		item.info.Status = instanceStatus(item.info)
+		m.instances = append(m.instances, item)
+		m.byID[id] = item
+		if item.info.Error != "" || item.info.Paused {
+			m.recordStatus(item)
 		}
-		if len(m.files) == maxPrograms {
-			return nil, fmt.Errorf("automation directory contains more than %d programs", maxPrograms)
-		}
-		file := &managedFile{info: api.AutomationFile{Name: entry.Name(), Paused: paused[entry.Name()]}}
-		if !entry.Type().IsRegular() {
-			file.info.Error = "not a regular file"
-		} else {
-			path := filepath.Join(directory, entry.Name())
-			source, readErr := readProgram(path)
-			if readErr != nil {
-				file.info.Error = readErr.Error()
-			} else {
-				sum := sha256.Sum256(source)
-				file.info.Revision = fmt.Sprintf("%x", sum[:6])
-				file.engine, readErr = Load(ctx, path, source)
-				if readErr != nil {
-					file.info.Error = readErr.Error()
-				} else {
-					file.info.Rules = file.engine.RuleCount()
-				}
-			}
-		}
-		file.info.Status = fileStatus(file.info)
-		m.files = append(m.files, file)
-		m.byName[file.info.Name] = file
-		outcome := file.info.Status
-		m.record(api.HistoryEntry{Kind: "automation.file", Summary: fmt.Sprintf("%s %s", file.info.Name, outcome),
-			File: file.info.Name, Revision: file.info.Revision, Outcome: outcome})
 	}
 	return m, nil
 }
 
-func readProgram(path string) ([]byte, error) {
-	// #nosec G304 -- the configured directory is selected by the operator.
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
+func (m *Manager) recordStatus(item *instance) {
+	i := item.info
+	summary := i.Name + " " + i.Status
+	if i.Error != "" {
+		summary += " (" + i.Error + ")"
 	}
-	defer func() { _ = file.Close() }()
-	source, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(source) > 1<<20 {
-		return nil, errors.New("automation file exceeds 1 MiB")
-	}
-	return source, nil
+	m.record(api.HistoryEntry{Kind: "automation.status", Summary: summary,
+		File: i.ID, Revision: i.Revision, Outcome: i.Status, Details: mustActionJSON(i.Bindings)})
 }
 
-func fileStatus(info api.AutomationFile) string {
+func instanceStatus(info api.Automation) string {
+	if info.Paused {
+		return "paused"
+	}
 	if info.Error != "" {
 		return "failed"
 	}
-	if info.Paused {
-		return "paused"
+	var source, target, hasTarget, degraded bool
+	for _, b := range info.Bindings {
+		if !b.Source {
+			hasTarget = true
+		}
+		if b.Error != "" {
+			degraded = true
+			continue
+		}
+		if b.Source {
+			source = true
+		} else {
+			target = true
+		}
+	}
+	if !source || hasTarget && !target {
+		return "failed"
+	}
+	if degraded {
+		return "degraded"
 	}
 	return "active"
 }
 
-func (m *Manager) Automations(ctx context.Context) ([]api.AutomationFile, error) {
+func (m *Manager) Automations(ctx context.Context) ([]api.Automation, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.startupError != "" {
-		return []api.AutomationFile{{Name: "(all automations)", Status: "failed", Error: m.startupError}}, nil
+		return []api.Automation{{Name: "(all automations)", Status: "failed", Error: m.startupError}}, nil
 	}
-	files := make([]api.AutomationFile, 0, len(m.files))
-	for _, file := range m.files {
-		files = append(files, file.info)
+	instances := make([]api.Automation, 0, len(m.instances))
+	for _, item := range m.instances {
+		instances = append(instances, item.info)
 	}
-	return files, nil
+	return instances, nil
 }
 
-func (m *Manager) SetAutomationPaused(ctx context.Context, name string, paused bool) (api.AutomationFile, error) {
+func (m *Manager) SetAutomationPaused(ctx context.Context, name string, paused bool) (api.Automation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.startupError != "" {
-		return api.AutomationFile{}, api.ErrUnavailable
+		return api.Automation{}, api.ErrUnavailable
 	}
-	file, found := m.byName[name]
+	item, found := m.byID[name]
 	if !found {
-		return api.AutomationFile{}, api.ErrNotFound
+		return api.Automation{}, api.ErrNotFound
 	}
-	if file.info.Paused == paused {
-		return file.info, nil
+	if item.info.Paused == paused {
+		return item.info, nil
 	}
 	if err := m.pauses.SetPaused(ctx, name, paused); err != nil {
-		return api.AutomationFile{}, fmt.Errorf("persist automation pause: %w", err)
+		return api.Automation{}, fmt.Errorf("persist automation pause: %w", err)
 	}
-	file.info.Paused = paused
-	file.info.Status = fileStatus(file.info)
+	item.pauseEpoch++
+	item.info.Paused = paused
+	item.info.Status = instanceStatus(item.info)
 	action := "resumed"
 	if paused {
 		action = "paused"
 	}
 	m.record(api.HistoryEntry{Kind: "automation.pause", Summary: name + " " + action,
-		File: name, Revision: file.info.Revision, Outcome: action})
-	return file.info, nil
+		File: name, Revision: item.info.Revision, Outcome: action})
+	return item.info, nil
 }
 
-func (m *Manager) isPaused(file *managedFile) bool {
+// Update the immutable API snapshot. Invalidate queued commands for a
+// disappearing source or target even if it recovers before the queue drains.
+func (m *Manager) refresh(item *instance) {
+	next := item.engine.bindings()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Selectors, capabilities and roles never change after registration.
+	if slices.EqualFunc(next, item.info.Bindings, func(a, b api.Binding) bool {
+		return a.NodeID == b.NodeID && a.Error == b.Error && a.Label == b.Label
+	}) {
+		return
+	}
+	for i, b := range next {
+		if b.Error != "" && item.info.Bindings[i].Error == "" {
+			item.epoch[target{b.NodeID, b.Endpoint}]++
+		}
+	}
+	item.info.Bindings = next
+	item.info.Status = instanceStatus(item.info)
+	m.recordStatus(item)
+}
+
+type ticket struct{ pause, source, destination uint64 }
+
+func (m *Manager) ticket(item *instance, src, dst target) (ticket, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return file.info.Paused
+	return ticket{item.pauseEpoch, item.epoch[src], item.epoch[dst]}, item.info.Paused
 }
 
 func (m *Manager) record(entry api.HistoryEntry) {
@@ -182,47 +189,46 @@ func (m *Manager) record(entry api.HistoryEntry) {
 	m.recorder.Record(entry)
 }
 
-// Run evaluates active and paused files from the same projected event stream.
-// Paused files consume inputs to keep baselines current but send no actions.
+// Run evaluates active and paused instances from the same projected event stream.
+// Paused instances consume inputs to keep baselines current but send no actions.
 func (m *Manager) Run(ctx context.Context, source api.DeviceSource, executor Executor) {
 	if m.startupError != "" {
 		return
 	}
-	if len(m.files) == 0 {
+	if len(m.instances) == 0 {
 		return
 	}
+	d := &dispatch{queues: map[target]chan func(){}}
+	defer d.close()
 	for ctx.Err() == nil {
 		stream, err := source.Watch(ctx, "")
 		if err == nil {
-			m.logger.Info("automation stream connected", "files", len(m.files))
+			m.logger.Info("automation stream connected", "instances", len(m.instances))
 			for event := range stream {
 				if ctx.Err() != nil {
 					return
 				}
-				if event.Type == "node_added" || event.Type == "endpoint_added" {
-					if inventory, refreshErr := source.Inventory(ctx); refreshErr == nil {
-						for _, file := range m.files {
-							if file.engine != nil {
-								if err := file.engine.applyInventory(inventory); err != nil {
-									m.logger.Warn("automation inventory unavailable", "file", file.info.Name, "error", err)
-								}
-							}
-						}
-					}
+				update, decodeErr := decode(event)
+				if decodeErr != nil {
+					m.record(api.HistoryEntry{Kind: "automation.error", Summary: decodeErr.Error(), NodeID: event.NodeID, Outcome: "failed"})
+					continue
 				}
-				for _, file := range m.files {
-					if file.engine == nil {
+				for _, item := range m.instances {
+					if item.engine == nil {
 						continue
 					}
-					firings, feedErr := file.engine.Feed(ctx, event)
+					firings, feedErr := item.engine.feed(ctx, event, &update)
+					if event.Type != "node_event" {
+						m.refresh(item)
+					}
 					if feedErr != nil {
-						m.record(api.HistoryEntry{Kind: "automation.error", Summary: file.info.Name + ": " + feedErr.Error(),
-							File: file.info.Name, Revision: file.info.Revision, NodeID: event.NodeID, Outcome: "failed"})
-						m.logger.Warn("automation event rejected", "file", file.info.Name, "event", event.Type, "error", feedErr)
+						m.record(api.HistoryEntry{Kind: "automation.error", Summary: item.info.ID + ": " + feedErr.Error(),
+							File: item.info.ID, Revision: item.info.Revision, NodeID: event.NodeID, Outcome: "failed"})
+						m.logger.Warn("automation event rejected", "instance", item.info.ID, "event", event.Type, "error", feedErr)
 						continue
 					}
 					for _, firing := range firings {
-						m.executeFiring(ctx, executor, file, firing)
+						m.executeFiring(ctx, executor, item, firing, d)
 					}
 				}
 			}
@@ -230,6 +236,12 @@ func (m *Manager) Run(ctx context.Context, source api.DeviceSource, executor Exe
 				return
 			}
 			err = api.ErrUnavailable
+		}
+		for _, item := range m.instances {
+			if item.engine != nil {
+				item.engine.applyInventory(api.Inventory{})
+				m.refresh(item)
+			}
 		}
 		m.record(api.HistoryEntry{Kind: "automation.stream_gap",
 			Summary: "automation event stream interrupted; resubscribing", Outcome: "unknown"})
@@ -243,62 +255,94 @@ func (m *Manager) Run(ctx context.Context, source api.DeviceSource, executor Exe
 	}
 }
 
-func (m *Manager) executeFiring(ctx context.Context, executor Executor, file *managedFile, firing Firing) {
+func (m *Manager) executeFiring(ctx context.Context, executor Executor, item *instance, firing Firing, d *dispatch) {
 	runID := fmt.Sprintf("%d-%d", time.Now().UTC().UnixNano(), m.sequence.Add(1))
 	related := []api.NodeID{firing.Signal.NodeID}
 	for _, action := range firing.Actions {
 		related = append(related, action.NodeID)
+	}
+	for _, b := range firing.Skipped {
+		if b.NodeID != "" {
+			related = append(related, b.NodeID)
+		}
 	}
 	slices.Sort(related)
 	related = slices.Compact(related)
 	outcome := "planned"
 	if len(firing.Actions) == 0 {
 		outcome = "no_action"
+		if len(firing.Skipped) > 0 {
+			outcome = "skipped"
+		}
 	}
-	if m.isPaused(file) {
+	src := target{firing.Signal.NodeID, firing.Signal.Endpoint}
+	initial, paused := m.ticket(item, src, target{})
+	if paused {
 		outcome = "paused"
 	}
 	m.record(api.HistoryEntry{Kind: "automation.rule",
-		Summary: fmt.Sprintf("%s rule %d received %s: %s", file.info.Name, firing.Rule, firing.Signal.Kind, outcome),
+		Summary: fmt.Sprintf("%s rule %d received %s: %s", item.info.ID, firing.Rule, firing.Signal.Kind, outcome),
 		NodeID:  firing.Signal.NodeID, Endpoint: &firing.Signal.Endpoint, RelatedNodes: related,
-		File: file.info.Name, Revision: file.info.Revision, Rule: firing.Rule, RunID: runID,
+		File: item.info.ID, Revision: item.info.Revision, Rule: firing.Rule, RunID: runID,
 		Outcome: outcome, Details: mustActionJSON(firing)})
-	if outcome == "paused" || outcome == "no_action" {
+	if outcome != "planned" {
 		return
 	}
-	for _, action := range firing.Actions {
-		if ctx.Err() != nil {
-			return
+	groups := map[target][]Action{}
+	for _, a := range firing.Actions {
+		key := target{a.NodeID, a.Endpoint}
+		groups[key] = append(groups[key], a)
+	}
+	for key, actions := range groups {
+		stamp, _ := m.ticket(item, src, key)
+		stamp.pause = initial.pause
+		entry := api.HistoryEntry{
+			Kind: "automation.action", File: item.info.ID, Revision: item.info.Revision,
+			NodeID: key.node, Endpoint: &key.endpoint, RelatedNodes: related, Rule: firing.Rule, RunID: runID,
 		}
-		if m.isPaused(file) {
-			m.record(api.HistoryEntry{Kind: "automation.action",
-				Summary: fmt.Sprintf("%s %s on node %s skipped after pause", file.info.Name, action.Kind, action.NodeID),
-				NodeID:  action.NodeID, Endpoint: &action.Endpoint, RelatedNodes: related,
-				File: file.info.Name, Revision: file.info.Revision, Rule: firing.Rule, RunID: runID,
-				Outcome: "skipped", Details: mustActionJSON(action)})
-			return
-		}
-		err := executor.Execute(ctx, action)
-		result := "confirmed"
-		if err != nil {
-			result = "failed"
-			if errors.Is(err, api.ErrUnconfirmed) || errors.Is(err, context.DeadlineExceeded) {
-				result = "unknown"
+		work := func() {
+			for _, action := range actions {
+				if ctx.Err() != nil {
+					return
+				}
+				current, paused := m.ticket(item, src, key)
+				if paused || current != stamp {
+					entry.Summary = fmt.Sprintf("%s %s on node %s skipped after pause or outage", entry.File, action.Kind, action.NodeID)
+					entry.Outcome = "skipped"
+					entry.Details = mustActionJSON(action)
+					m.record(entry)
+					return
+				}
+				if !m.executeAction(ctx, executor, entry, action) {
+					return
+				}
 			}
 		}
-		summary := fmt.Sprintf("%s %s on node %s: %s", file.info.Name, action.Kind, action.NodeID, result)
-		if err != nil {
-			summary += " (" + err.Error() + ")"
-		}
-		m.record(api.HistoryEntry{Kind: "automation.action", Summary: summary,
-			NodeID: action.NodeID, Endpoint: &action.Endpoint, RelatedNodes: related,
-			File: file.info.Name, Revision: file.info.Revision, Rule: firing.Rule, RunID: runID,
-			Outcome: result, Details: mustActionJSON(action)})
-		if err != nil {
-			m.logger.Error("automation action failed", "file", file.info.Name, "rule", firing.Rule, "action", action.Kind, "error", err)
-			return
+		if !d.submit(key, work) {
+			entry.Summary = "Target queue full, actions skipped"
+			entry.Outcome = "skipped"
+			m.record(entry)
 		}
 	}
+}
+
+func (m *Manager) executeAction(ctx context.Context, executor Executor, entry api.HistoryEntry, action Action) bool {
+	err := executor.Execute(ctx, action)
+	entry.Outcome = "confirmed"
+	if err != nil {
+		entry.Outcome = "failed"
+		if errors.Is(err, api.ErrUnconfirmed) || errors.Is(err, context.DeadlineExceeded) {
+			entry.Outcome = "unknown"
+		}
+	}
+	entry.Summary = fmt.Sprintf("%s %s on node %s: %s", entry.File, action.Kind, action.NodeID, entry.Outcome)
+	if err != nil {
+		entry.Summary += " (" + err.Error() + ")"
+		m.logger.Error("automation action failed", "instance", entry.File, "rule", entry.Rule, "action", action.Kind, "error", err)
+	}
+	entry.Details = mustActionJSON(action)
+	m.record(entry)
+	return err == nil
 }
 
 func mustActionJSON(value any) json.RawMessage {

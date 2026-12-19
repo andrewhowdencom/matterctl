@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"time"
 )
 
@@ -55,13 +56,31 @@ type HistoryPage struct {
 	Recording RecordingStatus `json:"recording"`
 }
 
-type AutomationFile struct {
-	Name     string `json:"name"`
-	Revision string `json:"revision,omitempty"`
-	Rules    int    `json:"rules"`
-	Status   string `json:"status"`
-	Paused   bool   `json:"paused"`
-	Error    string `json:"error,omitempty"`
+var automationID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$`)
+
+func ValidAutomationID(id string) bool { return automationID.MatchString(id) }
+
+type Binding struct {
+	Role         string   `json:"role"`
+	Device       string   `json:"device"`
+	NodeID       NodeID   `json:"node_id,omitempty"`
+	Label        string   `json:"label,omitempty"`
+	Endpoint     uint16   `json:"endpoint"`
+	Capabilities []string `json:"capabilities"`
+	Source       bool     `json:"source"`
+	Error        string   `json:"error,omitempty"`
+}
+
+type Automation struct {
+	ID       string    `json:"id"`
+	Type     string    `json:"type"`
+	Bindings []Binding `json:"bindings"`
+	Name     string    `json:"name"`
+	Revision string    `json:"revision,omitempty"`
+	Rules    int       `json:"rules"`
+	Status   string    `json:"status"`
+	Paused   bool      `json:"paused"`
+	Error    string    `json:"error,omitempty"`
 }
 
 type HistorySource interface {
@@ -72,6 +91,6 @@ type HistorySource interface {
 }
 
 type AutomationSource interface {
-	Automations(context.Context) ([]AutomationFile, error)
-	SetAutomationPaused(context.Context, string, bool) (AutomationFile, error)
+	Automations(context.Context) ([]Automation, error)
+	SetAutomationPaused(context.Context, string, bool) (Automation, error)
 }

@@ -46,7 +46,7 @@ type Client struct {
 	watchSerial   uint64
 	observe       func(api.Event)
 	commissioning atomic.Bool
-	controlling   atomic.Bool
+	controlling   sync.Map // controlTarget → struct{}, shared by manual and automated commands
 	labeling      atomic.Bool
 
 	connectTimeout time.Duration
@@ -389,4 +389,17 @@ func (s *session) read(ctx, syncCtx context.Context, c *Client, syncSpan trace.S
 			pending <- response
 		}
 	}
+}
+
+type controlTarget struct {
+	node     api.NodeID
+	endpoint uint16
+}
+
+func (c *Client) beginControl(id api.NodeID, ep uint16) (func(), error) {
+	key := controlTarget{id, ep}
+	if _, busy := c.controlling.LoadOrStore(key, struct{}{}); busy {
+		return nil, api.ErrBusy
+	}
+	return func() { c.controlling.Delete(key) }, nil
 }

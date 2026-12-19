@@ -24,8 +24,8 @@ flowchart LR
 | `internal/api` | Shared types and small source interfaces |
 | `internal/server` | HTTP API and embedded browser assets |
 | `internal/matter` | WebSocket session, inventory, capability projection, subscriptions, and commissioning |
-| `internal/automation` | Starlark rule registration, normalized triggers, and action-plan previews |
-| `internal/history` | SQLite history, file-level pause state, and nonblocking projected-event recording |
+| `internal/automation` | Configured Go and Starlark instances, subscriptions, previews and per-endpoint execution |
+| `internal/history` | SQLite history, instance pause state, and nonblocking projected-event recording |
 | `internal/app` | Adapter construction and coordinated lifetimes |
 
 Cobra and Viper remain at the CLI boundary. The HTTP server depends on the
@@ -37,19 +37,28 @@ inspection, event filtering, and control. It writes supported Matter NodeLabel
 attributes and confirms them with a fresh read. Numeric node and endpoint IDs
 remain available for disambiguation. Matter Server owns label persistence.
 
-The automation engine loads Starlark programs from an XDG config directory at
-service startup. It consumes projected inventory and event frames, normalizes
-occupancy and Switch signals, and evaluates bounded handlers into action plans.
-Files load independently; each has a revision and active, paused, or failed
-status. The pause flag is stored in the history database and checked before
-each action. Paused files still consume inputs to maintain their baseline;
-resuming does not replay actions. If persisted pause state cannot be read at
-startup, no automation runs.
-The Matter adapter executes planned actions through the same session used by
-the API, checking advertised commands and reading back the resulting state.
-CLI `automation watch` and `replay` use the same engine in preview mode and do
-not send actions. Target resolution uses exact labels or node IDs and does not
-retarget an existing reference after a connection snapshot changes.
+The CLI reads `automations` from the application configuration. Each ID
+instantiates either a built-in Go definition or a named Starlark file
+from the definition directory. The definition declares its endpoint roles,
+required capabilities, parameters and subscriptions. Both implementations
+plan actions against the configured references. Only the runtime executes
+those actions. The CLI uses the same evaluation path for watch and replay.
+
+The manager decodes each event once. Each instance keeps its own pinned node
+IDs and occupancy baseline. A missing, incompatible or offline endpoint affects
+only its binding. Snapshots and device updates refresh availability without
+replaying past triggers. A broken definition fails its instances independently.
+Duplicate or malformed IDs prevent loading the configuration. The browser
+renders configured relationships from the manager even before a rule fires.
+
+Each target (node ID and endpoint) has an ordered queue shared by instances.
+A slow endpoint cannot block the event reader or other endpoints. A failed
+command ends that endpoint's batch. Queued work is invalidated when an
+instance pauses or a participating source or target becomes unavailable.
+The Matter adapter checks advertised commands and confirms reported state.
+Manual requests use the same per-endpoint busy guard. The SQLite database
+keys pauses and new history by stable instance ID. If pause state cannot be
+read at startup, no automation runs.
 
 The browser assets are embedded in the Go binary. The page reads the inventory
 endpoint and the unfiltered NDJSON event stream from the same origin. Stream
