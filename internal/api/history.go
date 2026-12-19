@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"time"
 )
@@ -60,7 +61,24 @@ var automationID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$`)
 
 func ValidAutomationID(id string) bool { return automationID.MatchString(id) }
 
+var ErrStaleBindings = errors.New("bindings changed, close and reopen the editor to review the latest version")
+
+type EndpointBinding struct {
+	Device   string `json:"device" yaml:"device"`
+	Endpoint uint16 `json:"endpoint" yaml:"endpoint"`
+}
+
+// BindingInputs maps role names to ordered endpoint lists. An empty list disconnects a role.
+type BindingInputs map[string][]EndpointBinding
+
+type BindingEdit struct {
+	Revision string        `json:"revision"`
+	Inputs   BindingInputs `json:"inputs"`
+}
+
 type Binding struct {
+	Many bool `json:"many"`
+
 	Role         string   `json:"role"`
 	Device       string   `json:"device"`
 	NodeID       NodeID   `json:"node_id,omitempty"`
@@ -93,4 +111,5 @@ type HistorySource interface {
 type AutomationSource interface {
 	Automations(context.Context) ([]Automation, error)
 	SetAutomationPaused(context.Context, string, bool) (Automation, error)
+	SetAutomationBindings(context.Context, string, BindingEdit) (Automation, error)
 }

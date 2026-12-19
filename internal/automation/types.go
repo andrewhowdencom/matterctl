@@ -33,6 +33,7 @@ type Firing struct {
 }
 
 type deviceRef struct {
+	many                 bool
 	role, problem, label string
 	capabilities         []string
 	power                *bool

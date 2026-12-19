@@ -1,4 +1,4 @@
-# Inspect household activity and pause automations
+# Inspect household activity and manage automations
 
 Open `http://localhost:8081/history` on the host, or use the host's LAN
 address. The timeline starts with meaningful activity across the house from
@@ -28,6 +28,24 @@ binding for missing devices, unsupported capabilities or offline endpoints.
 The page refreshes every five seconds. Follow a device link to see its
 details or **History** to see events for that instance. Device details also
 link back to the automations that use the device.
+
+## Edit bindings
+
+1. On **Automations**, select **Edit bindings** for the instance.
+2. Select an endpoint for each role you want to change. Check multiple
+   endpoints when the role allows it. The editor offers online endpoints
+   with the required capabilities and keeps existing offline selections.
+3. To disconnect a role, select **Unbound** or clear all its checkboxes.
+4. Choose **Save bindings**. Changes apply to future triggers and survive
+   restarts. A command already sent may finish. **Cancel** or Escape
+   discards the draft.
+
+A saved selection replaces the whole list for that role. Other roles keep
+their existing mappings. New selections use node IDs, so renaming a device
+doesn't change the selection. Add instances and change parameters in
+[`config.yaml`](preview-automations.md).
+
+## Pause and resume
 
 **Pause** stops future actions for one instance. Inputs continue to update
 and an action already sent may finish. **Resume** waits for new triggers.
@@ -64,7 +82,11 @@ grows.
 For a consistent host backup, stop `matterctl.service`, copy the whole
 `/var/lib/matterctl` directory, then start the service again. Restore that
 directory with ownership `65532:65532` before starting the service. Instance
-pause state lives in the same database.
+pause state lives in the same database. All endpoint assignments live in
+`bindings.yaml` beside the database. The service creates that file on the
+first save. Include it in backups. Without it, every role starts unbound.
+Stop the service before editing this file by hand so a browser save cannot
+overwrite your changes.
 
 ```sh
 sudo systemctl stop matterctl.service

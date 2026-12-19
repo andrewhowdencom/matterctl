@@ -25,8 +25,14 @@ func (s automationSource) Watch(context.Context, string) (<-chan api.Event, erro
 }
 
 func TestIndependentTargetsAndOrderedExecution(t *testing.T) {
-	c := Config{ID: "hold", Type: "bilresa-two-button-lights", Inputs: map[string]any{"button": endpoint("2", 9), "targets": []any{endpoint("1", 1), endpoint("4", 1)}}, Parameters: map[string]any{"brightness": 100, "kelvin": 4000}}
-	programs, err := LoadPrograms(t.Context(), "../../examples", []Config{c})
+	c := Config{ID: "hold", Type: "bilresa-two-button-lights", Parameters: map[string]any{"brightness": 100, "kelvin": 4000}}
+	path := t.TempDir() + "/bindings.yaml"
+	inputs := buttonInputs()
+	inputs["targets"] = []api.EndpointBinding{endpoint("1", 1), endpoint("4", 1)}
+	if err := writeBindings(path, map[string]api.BindingInputs{c.ID: inputs}); err != nil {
+		t.Fatal(err)
+	}
+	programs, err := LoadPrograms(t.Context(), "../../examples", []Config{c}, path)
 	if err != nil {
 		t.Fatal(err)
 	}

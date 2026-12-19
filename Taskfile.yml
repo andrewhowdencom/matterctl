@@ -60,7 +60,7 @@ tasks:
       - sudo podman build --tag localhost/matterctl:latest --file Containerfile .
 
   automation:example:
-    desc: Install the example configuration and definitions in an empty XDG setup
+    desc: Install unbound example automations and definitions in an empty XDG setup
     cmds:
       - |
         root="${XDG_CONFIG_HOME:-$HOME/.config}/matterctl"
@@ -100,7 +100,16 @@ tasks:
         generated="$(mktemp)"
         trap 'rm -f "$generated"' EXIT
         config="$(dirname "$automation_dir")/config.yaml"
-        if ! test -f "$config"; then config=""; fi
+        if test -f "$config"; then
+          sudo podman run --rm --network=none --read-only \
+            -v "$automation_dir:/config/matterctl/automations:ro" \
+            -v "$config:/config/matterctl/config.yaml:ro" \
+            -v /var/lib/matterctl:/var/lib/matterctl:ro \
+            -e XDG_CONFIG_HOME=/config -e MATTERCTL_HISTORY_PATH=/var/lib/matterctl/history.db \
+            localhost/matterctl:latest automation check
+        else
+          config=""
+        fi
         awk -v source="$automation_dir" -v config="$config" '
           /^\[Container\]$/ {
             print

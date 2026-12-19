@@ -13,13 +13,11 @@ import (
 	"github.com/andrewhowdencom/matterctl/internal/api"
 )
 
-// Config is one instance, with named endpoint inputs and scalar parameters.
-// Keep input values undecoded until the definition declares their cardinality.
+// Config identifies an instance and its behaviour. Endpoints live in bindings.yaml.
 type Config struct {
 	ID         string
 	Name       string
 	Type       string
-	Inputs     map[string]any
 	Parameters map[string]any
 }
 
@@ -29,11 +27,20 @@ type Program struct {
 	Engine *Engine
 }
 
-// LoadPrograms shares the same registry and validation between preview and serve.
-// Only ambiguous instance identities make the whole configuration unusable.
-func LoadPrograms(ctx context.Context, directory string, configs []Config) ([]Program, error) {
+// ProgramSet keeps the same binding snapshot for validation, preview and live edits.
+type ProgramSet struct {
+	Programs []Program
+	path     string
+	bindings map[string]api.BindingInputs
+}
+
+func LoadPrograms(ctx context.Context, directory string, configs []Config, path string) (*ProgramSet, error) {
+	bindings, err := readBindings(path)
+	if err != nil {
+		return nil, fmt.Errorf("read automation bindings: %w", err)
+	}
+	set := &ProgramSet{path: path, bindings: bindings}
 	seen := map[string]bool{}
-	var programs []Program
 	for i, c := range configs {
 		if !api.ValidAutomationID(c.ID) || seen[c.ID] {
 			return nil, fmt.Errorf("automation %d: invalid or duplicate id %q", i+1, c.ID)
@@ -45,24 +52,19 @@ func LoadPrograms(ctx context.Context, directory string, configs []Config) ([]Pr
 		p := Program{Info: api.Automation{ID: c.ID, Name: c.Name, Type: c.Type}}
 		source, err := definition(directory, c.Type)
 		if err == nil {
-			data, marshalErr := json.Marshal(c)
-			if marshalErr != nil {
-				return nil, marshalErr
-			}
-			sum := sha256.Sum256(append(data, source...))
-			p.Info.Revision = fmt.Sprintf("%x", sum[:6])
-			p.Engine, err = instantiate(ctx, c, source)
+			p.Engine, err = instantiate(ctx, c, bindings[c.ID], source)
 		}
 		if err != nil {
 			p.Info.Error = err.Error()
 		} else {
+			p.Info.Revision = p.Engine.revision
 			p.Info.Rules = p.Engine.RuleCount()
 			p.Info.Bindings = p.Engine.bindings()
 		}
 		p.Info.Status = instanceStatus(p.Info)
-		programs = append(programs, p)
+		set.Programs = append(set.Programs, p)
 	}
-	return programs, nil
+	return set, nil
 }
 
 // Native definitions use the same input and subscription functions as scripts.
@@ -95,18 +97,10 @@ func definition(directory, name string) ([]byte, error) {
 }
 
 func (e *Engine) input(name string, many bool, capabilities ...string) ([]*deviceRef, error) {
-	value, ok := e.config.Inputs[name]
-	if !ok || e.usedInputs[name] {
-		return nil, fmt.Errorf("missing or repeated input %q", name)
+	if e.usedInputs[name] {
+		return nil, fmt.Errorf("repeated input %q", name)
 	}
 	e.usedInputs[name] = true
-	entries := []any{value}
-	if many {
-		entries, ok = value.([]any)
-		if !ok || len(entries) == 0 {
-			return nil, fmt.Errorf("input %q requires a nonempty endpoint list", name)
-		}
-	}
 	for _, capability := range capabilities {
 		switch capability {
 		case "switch", "occupancy", "power.on", "power.off", "power.toggle", "brightness.set", "color.hue_saturation", "color.temperature":
@@ -114,20 +108,24 @@ func (e *Engine) input(name string, many bool, capabilities ...string) ([]*devic
 			return nil, fmt.Errorf("unknown capability %q", capability)
 		}
 	}
+	entries := e.inputs[name]
+	if !many && len(entries) > 1 {
+		return nil, fmt.Errorf("input %q accepts only one endpoint", name)
+	}
+	if len(entries) == 0 {
+		// Retain a disconnected reference so handlers can still register,
+		// and a future edit can discover and reconnect the role.
+		ref := &deviceRef{role: name, capabilities: capabilities, many: many, problem: "Unbound"}
+		e.references = append(e.references, ref)
+		return []*deviceRef{ref}, nil
+	}
 	var refs []*deviceRef
 	for _, entry := range entries {
-		fields, ok := entry.(map[string]any)
-		selector := fmt.Sprint(fields["device"])
-		endpoint, valid := fields["endpoint"].(int)
-		if !ok || len(fields) != 2 || !valid || endpoint < 1 || endpoint > 65535 || strings.TrimSpace(selector) != selector || selector == "" {
+		selector := entry.Device
+		if entry.Endpoint == 0 || selector == "" || strings.TrimSpace(selector) != selector {
 			return nil, fmt.Errorf("input %q requires device and endpoint (1–65535)", name)
 		}
-		switch fields["device"].(type) {
-		case string, int, uint64, int64:
-		default:
-			return nil, fmt.Errorf("input %q requires a label or node ID", name)
-		}
-		ref := &deviceRef{selector: selector, endpoint: uint16(endpoint), role: name, capabilities: capabilities, problem: "Waiting for inventory"}
+		ref := &deviceRef{many: many, selector: selector, endpoint: entry.Endpoint, role: name, capabilities: capabilities, problem: "Waiting for inventory"}
 		if id, err := api.ParseNodeID(selector); err == nil {
 			ref.resolved = id
 		}
@@ -146,9 +144,9 @@ func (e *Engine) parameter(name string) (any, error) {
 	return value, nil
 }
 
-func instantiate(ctx context.Context, c Config, source []byte) (*Engine, error) {
+func instantiate(ctx context.Context, c Config, inputs api.BindingInputs, source []byte) (*Engine, error) {
 	e := &Engine{
-		config: c, registering: true,
+		source: source, inputs: inputs, config: c, registering: true,
 		usedInputs: map[string]bool{}, usedParams: map[string]bool{},
 		devices: map[api.NodeID]api.Device{}, occupancy: map[occupancyKey]bool{},
 	}
@@ -165,9 +163,9 @@ func instantiate(ctx context.Context, c Config, source []byte) (*Engine, error) 
 	if len(e.rules) == 0 {
 		return nil, fmt.Errorf("definition did not register any handlers")
 	}
-	for name := range c.Inputs {
+	for name := range inputs {
 		if !e.usedInputs[name] {
-			return nil, fmt.Errorf("unknown input %q", name)
+			return nil, fmt.Errorf("unknown binding %q", name)
 		}
 	}
 	for name := range c.Parameters {
@@ -175,6 +173,15 @@ func instantiate(ctx context.Context, c Config, source []byte) (*Engine, error) 
 			return nil, fmt.Errorf("unknown parameter %q", name)
 		}
 	}
+	data, err := json.Marshal(struct {
+		Config Config
+		Inputs api.BindingInputs `json:",omitempty"`
+	}{c, inputs})
+	if err != nil {
+		return nil, fmt.Errorf("encode automation revision: %w", err)
+	}
+	sum := sha256.Sum256(append(data, source...))
+	e.revision = fmt.Sprintf("%x", sum[:6])
 	return e, nil
 }
 

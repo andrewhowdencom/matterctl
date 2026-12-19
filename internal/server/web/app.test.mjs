@@ -265,3 +265,32 @@ test("device relationships include all configured roles even before a firing", (
   assert.equal(relationships([instance], "3")[0].status, "degraded");
   assert.deepEqual(relationships([instance], "4"), []);
 });
+
+import { endpointChoices } from "./automations.mjs";
+
+test("binding editor keeps offline selectors and filters by all required capabilities", () => {
+  const role = { device: "Den Light", node_id: "1", endpoint: 1, capabilities: ["power.on", "brightness.set"], error: "Offline" };
+  const choices = endpointChoices([role], [
+    denLight,
+    { node_id: "2", label: "Den Light", available: true, endpoints: [
+      { id: 1, capabilities: ["power.on"] }, { id: 2, capabilities: role.capabilities },
+    ] },
+    { node_id: "3", available: false, endpoints: [{ id: 1, capabilities: role.capabilities }] },
+  ]);
+  assert.deepEqual(choices.map(c => c.value), [{ device: "Den Light", endpoint: 1 }, { device: "2", endpoint: 2 }]);
+  assert.match(choices[0].text, /Offline/);
+  assert.equal(choices[0].selected, true);
+  assert.equal(choices[1].selected, false);
+});
+
+test("binding editor offers specific button and sensor endpoints for an unbound role", () => {
+  const device = { node_id: "18446744069414584320", available: true, endpoints: [
+    { id: 1, server_clusters: [{ id: 59 }] },
+    { id: 2, server_clusters: [{ id: 1030 }] },
+    { id: 3, server_clusters: [{ id: 59 }] },
+  ] };
+  for (const [capability, endpoints] of [["switch", [1, 3]], ["occupancy", [2]]]) {
+    const choices = endpointChoices([{ device: "", capabilities: [capability] }], [device]);
+    assert.deepEqual(choices.map(c => c.value), endpoints.map(endpoint => ({ device: device.node_id, endpoint })));
+  }
+});

@@ -32,7 +32,7 @@ or HTTP request bodies in history.
 Kinds include `device.baseline`, `device.state`, `device.switch`,
 `device.availability`, `device.removed`, `manual.power`,
 `manual.light`, `automation.status`, `automation.rule`,
-`automation.action`, `automation.error`, `automation.pause`,
+`automation.action`, `automation.error`, `automation.pause`, `automation.bindings`,
 `automation.stream_gap`, `connection`, and `observation.gap`.
 `recording.state` is `healthy` or `degraded`; degraded responses
 include the start time and a short error. Known gaps do not account for
@@ -42,9 +42,11 @@ events Matter Server may have dropped before matterctl observed them.
 
 `GET /api/v1/automations` returns an array of instances with `id`, `name`,
 `type`, `revision`, `rules`, `status`, `paused`, `bindings` and optional
-`error`. The revision covers the definition and its configuration. Bindings
-identify a role, configured device selector, endpoint, required capabilities,
+`error`. The revision covers the definition, configuration and saved edits.
+Bindings identify a role, device selector, endpoint, required capabilities,
 source flag, resolved node ID and label where known, and any current error.
+A binding with `many: true` belongs to a collection. An unbound role has an
+empty device, endpoint zero and error `Unbound`.
 The history field and filter named `file` carry the instance ID for new runs.
 
 Statuses are `active`, `degraded` (some bindings unavailable), `failed`
@@ -62,3 +64,29 @@ an ID. A single unavailable binding is reassessed on inventory updates.
 Unknown IDs return 404. The operation is idempotent and acknowledges a
 change only after pause state is durably saved. Cross-origin browser
 requests are rejected. LAN clients without an Origin header can use the API.
+
+### Edit bindings
+
+`PUT /api/v1/automations/{id}/bindings` accepts a JSON object up to 64 KiB.
+Send the current revision and only the roles to change.
+
+```json
+{
+  "revision": "96fbe0d888df",
+  "inputs": {
+    "button": [{"device": "26", "endpoint": 2}],
+    "targets": [{"device": "14", "endpoint": 1}, {"device": "17", "endpoint": 1}]
+  }
+}
+```
+
+Each array replaces that role in order. A single role accepts at most one
+endpoint. Send `[]` to
+remove a role's assignments. Omitted roles stay unchanged. `null` is invalid.
+New entries require an available, compatible node ID and endpoint. Existing
+selectors can remain, including offline devices and configured labels.
+
+Success returns the updated instance. Invalid roles or selections return
+400, unknown instances return 404 and stale revisions return 409. Refresh
+the instance before retrying a conflict. The same browser origin rules as
+pause apply. Any client with LAN access to the service can edit bindings.

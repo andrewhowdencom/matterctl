@@ -17,6 +17,9 @@ type rule struct {
 
 // Engine owns the subscriptions and endpoint references of one instance.
 type Engine struct {
+	revision               string
+	source                 []byte
+	inputs                 api.BindingInputs
 	config                 Config
 	usedInputs, usedParams map[string]bool
 	rules                  []rule
@@ -187,8 +190,8 @@ func actionBuiltin(kind string) func(*starlark.Thread, *starlark.Builtin, starla
 			return nil, fmt.Errorf("%s requires a device and a value", fn.Name())
 		}
 		ref, ok := args[0].(*deviceRef)
-		if !ok || ref.endpoint == 0 {
-			return nil, fmt.Errorf("%s requires a bound endpoint", fn.Name())
+		if !ok {
+			return nil, fmt.Errorf("%s requires an endpoint input", fn.Name())
 		}
 		if kind == "toggle" || kind == "warmest_colour_temperature" {
 			return &actionValue{kind: kind, device: ref}, nil
