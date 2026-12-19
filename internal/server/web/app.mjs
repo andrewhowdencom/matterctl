@@ -12,11 +12,23 @@ export function validDeviceName(value) {
   return value === "" || (value === value.trim() && !/[\p{Cc}]/u.test(value) && new TextEncoder().encode(value).length <= 32);
 }
 
+export function commissionHelp(server) {
+  const sharing = "Already connected? Get a fresh sharing code from its controller.";
+  if (!server) return `New Thread devices need Bluetooth and Thread credentials on Matter Server. ${sharing}`;
+  if (!server.bluetooth_enabled || !server.thread_credentials_set) {
+    const missing = [];
+    if (!server.bluetooth_enabled) missing.push("enable Bluetooth");
+    if (!server.thread_credentials_set) missing.push("configure the Thread network");
+    return `Only network sharing is available. To add a new Thread device, ${missing.join(" and ")} on Matter Server. ${sharing}`;
+  }
+  return `Put a new Thread device in pairing mode within Bluetooth range of Matter Server. Enter the setup code on the device or its packaging. ${sharing}`;
+}
+
 export async function submitCommission(code, signal, fetchImpl = fetch) {
   const response = await fetchImpl("/api/v1/devices/commission", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code, network_only: true }),
+    body: JSON.stringify({ code, mode: "auto" }),
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
@@ -69,16 +81,22 @@ export function commissionOutcome(result, naming) {
     }
     return { kind: "success", message: `${deviceName(result.data)} was added as node ${result.data.node_id}.` };
   }
-  if (result.status === 400) return { kind: "invalid", message: "That sharing code was not accepted. Check it or obtain a fresh code." };
+  if (result.status === 400) return { kind: "invalid", message: "Check the device setup code or get a fresh sharing code." };
   if (result.status === 403) return { kind: "forbidden", message: "This page is not allowed to add devices from its current address. Open matterctl directly on the local network." };
   if (result.status === 409) return { kind: "busy", message: "Another device is being added. Check the device list before trying again." };
+  const error = typeof result.data?.error === "string" ? result.data.error : "";
+  if (error.includes("commissioning outcome unknown")) return uncertainCommission;
   if (result.status === 503) return { kind: "unavailable", message: "Matter Server is unavailable or synchronizing. Wait for the connection to recover." };
-  if (result.status === 502 && typeof result.data?.error === "string" &&
-    !result.data.error.includes("commissioning outcome unknown")) {
-    return { kind: "rejected", message: "Matter Server rejected this attempt. Check the device and sharing window, then check the device list before trying again." };
+  if (result.status === 502 && error) {
+    if (error.includes("attestation-rejected")) return { kind: "rejected", message: "Matter Server did not accept the device certificates." };
+    if (/passcode-mismatch|invalid-payload/.test(error)) return { kind: "rejected", message: "Check the setup code on the device or get a fresh sharing code from its controller." };
+    if (error.includes("(timeout)")) return uncertainCommission;
+    return { kind: "rejected", message: "Check the device list first. For a new device, check pairing mode and Bluetooth range of the server. For a shared device, reopen the sharing window." };
   }
-  return { kind: "uncertain", message: "The result is unknown. Matter Server may still be adding the device. Check the device list before trying again." };
+  return uncertainCommission;
 }
+
+const uncertainCommission = { kind: "uncertain", message: "The result is unknown. Matter Server may still be adding the device. Check the device list before trying again." };
 
 export function beginCommission(code, { name = "", fetchImpl = fetch, timeoutMs = 5 * 60 * 1000 + 15 * 1000, onCommissioned = () => {} } = {}) {
   const controller = new AbortController();
@@ -138,7 +156,7 @@ function removalPending(removal) {
 export function reconcileRemoval(removal, state) {
   if ((removalPending(removal) || removal?.kind === "uncertain") && state.status === "ready" &&
       state.inventory?.devices && !state.inventory.devices.some((device) => device.node_id === removal.device.node_id)) {
-    return { ...removal, kind: "success", message: `${deviceName(removal.device)} is no longer on this controller. Use a fresh sharing code to add it back.` };
+    return { ...removal, kind: "success", message: `${deviceName(removal.device)} is no longer on this controller. Use Add device to pair it again.` };
   }
   return removal;
 }
@@ -726,6 +744,7 @@ async function start() {
   let commissionMessage = null;
   const addButton = document.querySelector("#add-device");
   const panel = document.querySelector("#commission-panel");
+  const help = document.querySelector("#commission-help");
   const form = document.querySelector("#commission-form");
   const codeInput = document.querySelector("#commission-code");
   const nameInput = document.querySelector("#commission-name");
@@ -853,6 +872,8 @@ async function start() {
     render(state, ui, sendControl);
     addButton.disabled = state.status !== "ready" || commissionPending;
     submitButton.disabled = state.status !== "ready" || commissionPending;
+    codeInput.disabled = commissionPending;
+    revealButton.disabled = commissionPending;
     nameInput.disabled = commissionPending;
     closeButton.disabled = commissionPending;
     stopButton.hidden = !commissionPending || commissionedNodeID !== null;
@@ -869,10 +890,17 @@ async function start() {
     revealButton.setAttribute("aria-pressed", "false");
   }
 
-  addButton.addEventListener("click", () => {
+  addButton.addEventListener("click", async () => {
     panel.hidden = false;
     addButton.setAttribute("aria-expanded", "true");
     codeInput.focus();
+    help.textContent = commissionHelp();
+    try {
+      const response = await fetch("/api/v1/server/info", { cache: "no-store", redirect: "error" });
+      if (response.ok) help.textContent = commissionHelp((await response.json()).server);
+    } catch {
+      // Guidance only. The server checks its current settings at submission.
+    }
   });
   closeButton.addEventListener("click", () => {
     panel.hidden = true;

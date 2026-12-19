@@ -262,7 +262,7 @@ only on `127.0.0.1:5580` in the earlier network check.
 - Sharing onward to another controller.
 - General attribute writes, raw command invocation, bindings, ACLs, fabric
   administration, firmware, Thread diagnostics, cameras, and ICD management.
-- Fresh-device Bluetooth commissioning and Wi-Fi/Thread credential management.
+- CLI Bluetooth commissioning and Wi-Fi/Thread credential management.
 - Automatic synchronization with Google Home nicknames.
 - Direct CLI connections to Matter Server, bypassing matterctl's service.
 - Authentication and remote-access features beyond the agreed local deployment.

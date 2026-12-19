@@ -85,8 +85,9 @@ Matter Server also needs this dataset for first-time Bluetooth commissioning of
 Matter-over-Thread devices. Store it with Matter Server's
 [`set_thread_dataset` command](https://github.com/matter-js/matterjs-server/blob/v1.5.5/docs/websockets_api.md#credentials)
 and confirm `matterctl server info` reports `thread_credentials_set: true`.
-The current matterctl browser and CLI only perform network-only commissioning;
-they cannot provision a fresh Thread device over Bluetooth. Matter Server itself
-supports Bluetooth commissioning and opening a multi-admin sharing window.
+Use the default entry and confirm `bluetooth_enabled: true` on Matter Server.
+You can now [pair a new Thread device](commission-device.md) in the browser.
+Google Home does not need to commission each new device. The CLI continues
+to use network-only commissioning.
 
 Never commit the dataset or a QR code containing it.
