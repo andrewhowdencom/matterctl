@@ -66,20 +66,37 @@ func (c *Client) Commission(ctx context.Context, request api.CommissionRequest) 
 	if err := ctx.Err(); err != nil {
 		return api.Device{}, err
 	}
-	if !c.inventoryReady() {
+	c.mu.Lock()
+	s, ready := c.current, c.ready
+	c.mu.Unlock()
+	if s == nil || !ready {
 		return api.Device{}, api.ErrUnavailable
 	}
 	if !c.commissioning.CompareAndSwap(false, true) {
 		return api.Device{}, api.ErrBusy
 	}
 	defer c.commissioning.Store(false)
+	ctx, cancel := context.WithTimeout(ctx, request.Timeout())
+	defer cancel()
+	networkOnly := true
+	if request.Mode == api.CommissionAuto {
+		// The handshake may predate a credentials change. Check the same
+		// session that will receive the code, before sending it even once.
+		status, err := c.ServerInfo(ctx)
+		if err != nil {
+			return api.Device{}, errors.Join(api.ErrUnavailable, fmt.Errorf("could not check commissioning settings: %w", err))
+		}
+		// Matter Server always discovers on IP. Allowing BLE adds discovery
+		// for new devices to the same attempt, using its default credentials.
+		networkOnly = !status.Server.BluetoothEnabled || !status.Server.ThreadCredentialsSet
+	}
 	code, _ := api.NormalizePairingCode(request.Code)
 	args := struct {
 		Code        string `json:"code"`
 		NetworkOnly bool   `json:"network_only"`
-	}{code, true}
+	}{code, networkOnly}
 	var result node
-	err := c.callWithTimeout(ctx, "commission_with_code", args, &result, request.Timeout())
+	err := c.callOnSessionWithTimeout(ctx, "commission_with_code", args, &result, request.Timeout(), s)
 	if err != nil {
 		var remote remoteError
 		if errors.As(err, &remote) {
@@ -87,10 +104,13 @@ func (c *Client) Commission(ctx context.Context, request api.CommissionRequest) 
 			switch remote.reason {
 			case "not-discovered":
 				hint = "no matching device found; open a fresh sharing window and check network reachability"
+				if !networkOnly {
+					hint = "no matching device found; check pairing mode and Bluetooth range of the server, or open a fresh sharing window"
+				}
 			case "passcode-mismatch":
-				hint = "device rejected the code; obtain a fresh sharing code"
+				hint = "device rejected the code; check the setup code or obtain a fresh sharing code"
 			case "invalid-payload":
-				hint = "invalid pairing payload; copy a fresh sharing code"
+				hint = "invalid pairing payload; check the setup or sharing code"
 			case "attestation-rejected":
 				hint = "device certificates were not accepted"
 			case "timeout":

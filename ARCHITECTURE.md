@@ -1,7 +1,7 @@
 # matterctl architecture
 
 matterctl is a service with a CLI client and a browser device list with
-network-only commissioning and removal.
+commissioning and removal.
 The service owns one persistent OHF Matter Server WebSocket connection. CLI
 commands use the HTTP API, including when the CLI runs on the same host.
 
@@ -73,7 +73,8 @@ service store no room or endpoint-name aliases; optional FixedLabel,
 UserLabel, and Descriptor semantic tags are projected from Matter data.
 After a stream interruption or Matter Server disconnect, the page marks cached
 states as stale until a new inventory snapshot is received.
-Its commissioning panel sends a single same-origin JSON request and refreshes
+Its commissioning panel reads server info for guidance, submits a single
+same-origin commissioning request and refreshes
 inventory after the result. Stopping the browser wait cannot establish that
 Matter Server stopped commissioning.
 
@@ -171,6 +172,12 @@ discovery RPC, and gives commissioning a separate overall wait (default five
 minutes, at most ten). These operations extend the ordinary HTTP write deadline.
 At most one commissioning caller waits at a time; the shared reader continues
 applying inventory events throughout the operation.
+
+The browser requests automatic discovery. A fresh server info check enables
+Bluetooth alongside IP discovery when Matter Server has Bluetooth enabled
+and default Thread credentials. Commissioning stays on that session. The CLI
+explicitly requests IP-only discovery. Matter Server handles the radios and
+network credentials, and the Thread border router handles IP routing.
 
 Commission replies are projected into the existing safe device DTO. They do not
 overwrite the subscription's inventory cache, because a reply can arrive after a

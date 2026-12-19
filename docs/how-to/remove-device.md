@@ -7,7 +7,8 @@ in matterctl. The device can be offline, but matterctl must show **Live**.
    the device name, above its controls.
 2. In the confirmation dialog, check the name and node ID, then choose
    **Remove**. Removing a bridge removes all the devices it exposes to matterctl.
-3. Once the device is gone, use **Add device**. If you have already set the
+3. Once the device is gone, use **Add device**. For a factory-reset Thread
+   device, [pair with its setup code](commission-device.md). If you have already set the
    device back up in Google Home, obtain a [fresh sharing code](commission-device.md)
    there. The old sharing code is not reused.
 

@@ -63,7 +63,7 @@ func commissionCommand(config *viper.Viper) *cobra.Command {
 	var timeout time.Duration
 	command := &cobra.Command{
 		Use: "commission", Short: "Add a shared Matter device already on the network", Args: cobra.NoArgs,
-		Long:    "Add a device using a fresh sharing code from its existing controller. Only network-only commissioning is supported. Read a code with --code-stdin to keep it out of command arguments and shell history. Cancellation stops waiting; Matter Server may continue commissioning. Check device list before retrying an uncertain result.",
+		Long:    "Add a device using a fresh sharing code from its existing controller. The CLI only supports network-only commissioning. To pair a new Thread device, use Add device in the browser. Read a code with --code-stdin to keep it out of command arguments and shell history. Cancellation stops waiting; Matter Server may continue commissioning. Check device list before retrying an uncertain result.",
 		Example: "  matterctl device commission --code-stdin --network-only\n  matterctl device commission --code '<fresh-sharing-code>' --timeout 5m",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			service, format, err := configuredClient(config)
@@ -77,7 +77,7 @@ func commissionCommand(config *viper.Viper) *cobra.Command {
 				return errors.New("commissioning timeout must be between 1s and 10m")
 			}
 			if !networkOnly {
-				return errors.New("only network-only commissioning is supported")
+				return errors.New("the CLI requires network-only commissioning")
 			}
 			pairingCode := code
 			if stdin {

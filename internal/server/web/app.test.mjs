@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { relationships, applyEvent, applyInventory, beginCommission, commissionOutcome, compactDeviceReadings, consumeNDJSON, deviceName, deviceOverview, deviceRole, deviceType, endpointName, endpointReadings, endpointState, orderedDevices, reconcileRemoval, semanticTagName, submitCommission, submitRemoval, switchAction, validCommissionCode, validDeviceName } from "./app.mjs";
+import { relationships, applyEvent, applyInventory, beginCommission, commissionHelp, commissionOutcome, compactDeviceReadings, consumeNDJSON, deviceName, deviceOverview, deviceRole, deviceType, endpointName, endpointReadings, endpointState, orderedDevices, reconcileRemoval, semanticTagName, submitCommission, submitRemoval, switchAction, validCommissionCode, validDeviceName } from "./app.mjs";
 
 const denLight = {
   node_id: "1",
@@ -174,7 +174,30 @@ test("commission request posts one code on the same origin without following red
   assert.equal(calls[0].options.headers["Content-Type"], "application/json");
   assert.equal(calls[0].options.redirect, "error");
   assert.equal(calls[0].options.credentials, "same-origin");
-  assert.deepEqual(JSON.parse(calls[0].options.body), { code: "35325335079", network_only: true });
+  assert.deepEqual(JSON.parse(calls[0].options.body), { code: "35325335079", mode: "auto" });
+});
+
+test("Add device explains both setup paths and missing server capabilities", () => {
+  const ready = { bluetooth_enabled: true, thread_credentials_set: true };
+  assert.match(commissionHelp(ready), /Bluetooth range.*setup code.*sharing code/);
+  assert.match(commissionHelp({ ...ready, bluetooth_enabled: false }), /enable Bluetooth/);
+  assert.match(commissionHelp({ ...ready, thread_credentials_set: false }), /configure the Thread network/);
+  assert.match(commissionHelp(), /sharing code/);
+});
+
+test("setup QR payload is submitted once with automatic discovery and safe failure guidance", async () => {
+  const code = "MT:Y.K90AFN00KA0648G00";
+  const calls = [];
+  const operation = beginCommission(code, { fetchImpl: async (path, options) => {
+    calls.push([path, JSON.parse(options.body)]);
+    return { status: 502, json: async () => ({ error: "not-discovered " + code }) };
+  } });
+  const result = await operation.result;
+  assert.deepEqual(calls, [["/api/v1/devices/commission", { code, mode: "auto" }]]);
+  assert.match(result.message, /pairing mode.*Bluetooth.*sharing window/);
+  assert.equal(result.message.includes(code), false);
+  assert.equal(commissionOutcome({ status: 503, data: { error: "commissioning outcome unknown" } }).kind, "uncertain");
+  assert.equal(commissionOutcome({ status: 502, data: { error: "error code 3 (timeout)" } }).kind, "uncertain");
 });
 
 test("commission outcomes distinguish success, input, busy, unavailable, rejection, and uncertainty", () => {

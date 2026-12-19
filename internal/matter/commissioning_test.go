@@ -231,3 +231,81 @@ func TestCommissionDeadlineAndDisconnectLeaveUnknownOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestCommissionDiscoveryUsesCurrentServerSettings(t *testing.T) {
+	for _, tt := range []struct {
+		name                                                  string
+		bluetooth, thread, legacy, failCheck, wantNetworkOnly bool
+	}{
+		{name: "Bluetooth and IP together", bluetooth: true, thread: true},
+		{name: "no Bluetooth", thread: true, wantNetworkOnly: true},
+		{name: "no Thread credentials", bluetooth: true, wantNetworkOnly: true},
+		{name: "explicit network only", bluetooth: true, thread: true, legacy: true, wantNetworkOnly: true},
+		{name: "failed settings check", failCheck: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			n := fixtureNode(t, "42", "Light")
+			var checks, attempts atomic.Int32
+			address := peer(t, func(ctx context.Context, conn *websocket.Conn) {
+				// Deliberately advertise stale settings in the initial handshake.
+				info := testInfo()
+				info.BluetoothEnabled, info.ThreadCredentialsSet = !tt.bluetooth, !tt.thread
+				if wsjson.Write(ctx, conn, info) != nil {
+					return
+				}
+				for {
+					var request testRequest
+					if readApplicationRequest(ctx, conn, &request) != nil {
+						return
+					}
+					switch request.Command {
+					case "server_info":
+						checks.Add(1)
+						if len(request.Args) != 0 {
+							t.Error("settings check included arguments")
+						}
+						if tt.failCheck {
+							_ = writeResult(ctx, conn, request.MessageID, nil)
+							continue
+						}
+						info.BluetoothEnabled, info.ThreadCredentialsSet = tt.bluetooth, tt.thread
+						if writeResult(ctx, conn, request.MessageID, info) != nil {
+							return
+						}
+					case "commission_with_code":
+						attempts.Add(1)
+						var args map[string]any
+						if json.Unmarshal(request.Args, &args) != nil || len(args) != 2 || args["network_only"] != tt.wantNetworkOnly || args["code"] != "35325335079" {
+							t.Error("unexpected commissioning arguments")
+						}
+						if writeResult(ctx, conn, request.MessageID, n) != nil {
+							return
+						}
+					default:
+						t.Error("unexpected upstream command")
+						return
+					}
+				}
+			})
+			c, _, _ := runClient(t, address)
+			waitInventory(t, c, func(i api.Inventory, err error) bool { return err == nil && i.Ready })
+			request := api.CommissionRequest{Code: "3532-533-5079", Mode: api.CommissionAuto}
+			wantChecks := int32(1)
+			if tt.legacy {
+				request.Mode, request.NetworkOnly = "", true
+				wantChecks = 0
+			}
+			device, err := c.Commission(context.Background(), request)
+			if checks.Load() != wantChecks {
+				t.Fatalf("got %d settings checks, want %d", checks.Load(), wantChecks)
+			}
+			if tt.failCheck {
+				if !errors.Is(err, api.ErrUnavailable) || errors.Is(err, api.ErrOutcomeUnknown) || attempts.Load() != 0 {
+					t.Fatalf("failed preflight sent a code or reported the wrong error: %v", err)
+				}
+			} else if err != nil || device.NodeID != n.NodeID || attempts.Load() != 1 {
+				t.Fatalf("expected one successful commission, got %d attempts, %v", attempts.Load(), err)
+			}
+		})
+	}
+}

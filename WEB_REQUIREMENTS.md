@@ -99,11 +99,13 @@ current brightness. No uncertain command is replayed automatically.
 
 ## Add device: commissioning increment
 
-On the device page, **Add device** opens an inline form for a fresh manual
-sharing code or pasted `MT:` payload from an already-networked Matter device.
-The form is available only while inventory is ready. It submits once to
-`POST /api/v1/devices/commission` with `network_only: true`; it does not retain
-the code, follow redirects, or retry automatically. There is no camera scan or
+On the device page, **Add device** opens one inline form for a new Thread
+device's setup code or an existing device's sharing code. Both accept manual
+codes and pasted `MT:` payloads. Show any missing Bluetooth or Thread settings
+while keeping network sharing available. The form requires ready inventory.
+It submits once to `POST /api/v1/devices/commission` with `mode: "auto"`.
+It does not retain the code, follow redirects, or retry automatically.
+There is no camera scan or
 discovery list. Success identifies the new node and refreshes the inventory.
 The waiting state offers **Stop waiting**. Stopping, a connection failure, or a
 timeout can leave the outcome unknown; the page directs the user to inspect the

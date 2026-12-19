@@ -40,14 +40,14 @@
           </div>
           <button id="commission-close" class="text-button" type="button">Close</button>
         </div>
-        <p>Open a sharing window for a Matter device already on your network, then enter its fresh sharing code. In Google Home, look for <strong>Linked Matter apps &amp; services</strong> in the device settings.</p>
+        <p id="commission-help" aria-live="polite"></p>
         <form id="commission-form" novalidate>
-          <label for="commission-code">Sharing code</label>
+          <label for="commission-code">Setup or sharing code</label>
           <div class="commission-input-row">
-            <input id="commission-code" name="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text" maxlength="1024" placeholder="Manual code or MT: payload" required>
+            <input id="commission-code" name="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text" maxlength="1024" placeholder="Pairing code" aria-describedby="commission-help code-format" required>
             <button id="commission-reveal" class="text-button" type="button" aria-pressed="false">Show</button>
           </div>
-          <p class="field-help">Use an 11- or 21-digit manual code, or paste an MT: QR payload.</p>
+          <p class="field-help" id="code-format">Use an 11- or 21-digit manual code, or paste an MT: QR payload.</p>
           <label for="commission-name">Device name <span class="field-optional">(optional)</span></label>
           <div class="commission-input-row">
             <input id="commission-name" name="name" type="text" autocomplete="off" maxlength="32" placeholder="e.g. Den Light">

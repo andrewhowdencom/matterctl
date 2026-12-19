@@ -1,11 +1,38 @@
-# Share an existing Matter light
+# Add a Matter device
+
+## Pair a new Matter-over-Thread device
+
+You can pair directly with Matter Server without adding the device to Google
+Home. Use a trusted connection to matterctl. The default HTTP service has no
+authentication, and anyone who can reach it can start commissioning.
+
+1. Confirm [SkyConnect is attached](setup-skyconnect-thread.md) to the same
+   Thread network as Matter Server's default dataset. Check that
+   `matterctl server info --output json` reports both `bluetooth_enabled` and
+   `thread_credentials_set` as true.
+2. On **Devices**, wait for **Live** and select **Add device**. Put the new
+   device in pairing mode within Bluetooth range of the computer running
+   Matter Server. SkyConnect routes Thread traffic after the device joins.
+3. Enter the setup code printed on the device or its packaging, or paste the
+   complete `MT:` QR payload. Optionally enter a name and select **Add device**.
+   Keep the device awake and nearby until the page shows its node ID.
+4. Check the device list. If the result is uncertain, allow time for pairing
+   to finish before trying again. If discovery failed, check pairing mode and
+   Bluetooth range. If the device joined but is unreachable, check that the
+   border router is attached and IPv6 routing works.
+
+If you see **Only network sharing is available**, complete the missing setup
+on Matter Server, then reopen **Add device**. The browser never needs your
+Thread dataset.
+
+## Share an existing Matter light
 
 Use this procedure for a Matter light already working in Google Home. The
 device must support Matter directly or through a Matter bridge and be reachable
 from the Matter Server host over its existing IP network. Merely appearing in
 Google Home does not establish Matter support.
 
-## From the browser
+### From the browser
 
 1. Open matterctl's device page on the home LAN. Wait until the connection shows
    **Live**, then select **Add device**.
@@ -21,10 +48,9 @@ Google Home does not establish Matter support.
 If you select **Stop waiting**, close the page, lose the connection, or reach a
 timeout, the result may be unknown. Matter Server may still finish adding the
 device. Check the device list and the device itself before trying again. The
-browser never retries automatically. The web flow does not use the camera or
-provision a fresh device over Bluetooth, Wi-Fi, or Thread.
+browser never retries automatically. Paste QR payloads as text.
 
-## From the CLI
+### From the CLI
 
 1. Check `./bin/matterctl server info` and `./bin/matterctl device list`.
 2. In Google Home, open the selected device's settings and its Matter sharing

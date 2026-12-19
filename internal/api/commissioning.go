@@ -13,6 +13,7 @@ const (
 	DiscoveryTimeout     = 30 * time.Second
 	CommissionTimeout    = 5 * time.Minute
 	MaxCommissionTimeout = 10 * time.Minute
+	CommissionAuto       = "auto"
 )
 
 var (
@@ -41,7 +42,8 @@ type Discovery struct {
 // Pairing codes are request-only: never bind them to configuration or emit them.
 type CommissionRequest struct {
 	Code        string `json:"code"`
-	NetworkOnly bool   `json:"network_only"`
+	NetworkOnly bool   `json:"network_only,omitempty"`
+	Mode        string `json:"mode,omitempty"`
 	TimeoutMS   int64  `json:"timeout_ms,omitempty"`
 }
 
@@ -53,8 +55,10 @@ func (r CommissionRequest) Timeout() time.Duration {
 }
 
 func (r CommissionRequest) Validate() error {
-	if !r.NetworkOnly {
-		return errors.Join(ErrInvalidRequest, errors.New("only network-only commissioning is supported"))
+	// Older callers explicitly request IP-only discovery. Never enable Bluetooth
+	// because a caller omitted network_only or supplied its zero value.
+	if (r.NetworkOnly && r.Mode != "") || (!r.NetworkOnly && r.Mode != CommissionAuto) {
+		return errors.Join(ErrInvalidRequest, errors.New("specify network_only true or mode auto"))
 	}
 	if r.TimeoutMS != 0 && (r.TimeoutMS < 1000 || r.TimeoutMS > MaxCommissionTimeout.Milliseconds()) {
 		return errors.Join(ErrInvalidRequest, errors.New("commissioning timeout must be between 1s and 10m"))
@@ -67,7 +71,7 @@ func (r CommissionRequest) Validate() error {
 // and manual-code checksum. Errors deliberately contain no submitted input.
 func NormalizePairingCode(code string) (string, error) {
 	invalid := func() (string, error) {
-		return "", errors.Join(ErrInvalidRequest, errors.New("provide an MT: QR payload or an 11- or 21-digit manual sharing code"))
+		return "", errors.Join(ErrInvalidRequest, errors.New("provide an MT: QR payload or an 11- or 21-digit manual pairing code"))
 	}
 	if len(code) > 1024 {
 		return invalid()

@@ -12,10 +12,11 @@ Both commands call the running matterctl HTTP service. They require its current
 Matter Server session to have synchronized inventory. `--server.url` and
 `--output text|json` work as on other device commands.
 
-The browser device page also has **Add device** for network-only commissioning
-with a fresh manual sharing code or pasted `MT:` payload. The button is disabled
-while inventory is unavailable or synchronizing. The browser does not scan for
-devices or use the camera. The API uses a five-minute default deadline; the
+The browser's **Add device** form accepts a new device's setup code or an
+existing controller's fresh sharing code. It uses automatic discovery.
+The button is disabled while inventory is unavailable or synchronizing.
+The browser does not scan for
+devices itself or use the camera. The API uses a five-minute default deadline; the
 browser allows 15 more seconds for a response and refreshes inventory after a
 result. **Stop waiting** cancels the browser request, but the outcome may
 remain unknown; check the device list before trying again.
@@ -34,8 +35,9 @@ checksum. Pairing codes have no configuration or environment setting and are not
 retained in matterctl state, logs, traces, or event broadcasts. The upstream must
 receive the code to commission the device; its own logging is managed separately.
 
-`--network-only` defaults to true; false is rejected. Fresh-device Bluetooth
-commissioning and Wi-Fi/Thread credential provisioning are not exposed.
+The CLI requires `--network-only` (the default). Use the browser for
+[first-time Thread setup](../how-to/commission-device.md). Manage network
+credentials directly on Matter Server.
 
 The commissioning `--timeout` is an overall wait, from 1 second to 10 minutes,
 default 5 minutes. Discovery has a 30-second deadline. These operations use their
@@ -62,7 +64,25 @@ Discovery entries contain `instance_name`, `device_name`, and optional
 friendly names. Unknown upstream fields and rotating identifiers are dropped.
 
 Commission requests require `Content-Type: application/json`, one object, and a
-maximum body size of 4096 bytes. Unknown fields are rejected. Example shape:
+maximum body size of 4096 bytes. Unknown fields are rejected. The browser sends
+the following request for both printed setup codes and fresh sharing codes.
+
+```json
+{"code":"<pairing-code>","mode":"auto"}
+```
+
+In automatic mode the adapter checks `server_info` before sending the code.
+When Bluetooth and default Thread credentials are available, Matter Server
+searches over Bluetooth and IP in one attempt. Otherwise it searches over IP
+only. If the check itself fails, the service returns 503 without sending the
+code. The check cannot verify Bluetooth range or border router connectivity.
+
+Automatic discovery uses Matter Server's default credentials. If default Wi-Fi
+credentials are also configured, Matter Server can use them for compatible
+devices. The API does not select a specific border router or take credentials.
+
+For IP-only discovery, omit `mode` and explicitly set `network_only` to true.
+Requests with neither selection, both enabled, or an unknown mode are invalid.
 
 ```json
 {"code":"<fresh-sharing-code>","network_only":true,"timeout_ms":300000}
@@ -101,6 +121,6 @@ The service rejects overlapping commissioning waits but does not claim that
 cancellation stopped an upstream attempt. After an uncertain result, the caller
 must check the device and inventory before explicitly trying again.
 
-The adapter uses `discover` and `commission_with_code` with `network_only:true`,
+The adapter uses `discover`, `server_info`, and `commission_with_code`,
 available in the supported schema range 11–14. The reference wire types are in
 [Matter Server v1.5.5](https://github.com/matter-js/matterjs-server/blob/v1.5.5/packages/ws-client/src/models/model.ts).

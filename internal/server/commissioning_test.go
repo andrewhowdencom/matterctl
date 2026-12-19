@@ -45,6 +45,10 @@ func TestCommissionHTTPRejectsInvalidBodiesWithoutEchoingSecrets(t *testing.T) {
 	}}
 	for _, body := range []string{
 		`{"code":"35325335079","network_only":false}`,
+		`{"code":"35325335079"}`,
+		`{"code":"35325335079","mode":"auto","network_only":true}`,
+		`{"code":"35325335079","mode":"secret-invalid"}`,
+		`{"code":"35325335079","mode":"auto","dataset":"secret-key"}`,
 		`{"code":"secret-invalid","network_only":true}`,
 		`{"code":"35325335079","network_only":true,"timeout_ms":999}`,
 		`{"code":"35325335079","network_only":true,"secret-field":"secret-value"}`,
@@ -74,7 +78,10 @@ func TestCommissionHTTPRejectsInvalidBodiesWithoutEchoingSecrets(t *testing.T) {
 func TestCommissionHTTPChecksBrowserOrigin(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	called := 0
-	source := commissioningStub{commission: func(context.Context, api.CommissionRequest) (api.Device, error) {
+	source := commissioningStub{commission: func(_ context.Context, request api.CommissionRequest) (api.Device, error) {
+		if request.Mode != api.CommissionAuto || request.NetworkOnly {
+			t.Error("automatic commissioning mode lost")
+		}
 		called++
 		return api.Device{NodeID: "1"}, nil
 	}}
@@ -91,7 +98,7 @@ func TestCommissionHTTPChecksBrowserOrigin(t *testing.T) {
 		{"origin with path", "http://matterctl.local:8081" + api.CommissionPath, "http://matterctl.local:8081/other", http.StatusForbidden},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, tt.url, strings.NewReader(`{"code":"35325335079","network_only":true}`))
+			request := httptest.NewRequest(http.MethodPost, tt.url, strings.NewReader(`{"code":"35325335079","mode":"auto"}`))
 			request.Header.Set("Content-Type", "application/json")
 			if tt.origin != "" {
 				request.Header.Set("Origin", tt.origin)
