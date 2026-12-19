@@ -3,10 +3,16 @@
 The browser and CLI can request an optional device name. After commissioning
 returns the new node ID, matterctl writes the name as the node's Matter
 `NodeLabel` and confirms it with a fresh read. If naming fails, the device
-remains commissioned and the caller sees its node ID to retry `device label
-set`. The CLI prompts for a name on a terminal in text mode, or accepts
-`--name <name>` in any mode. JSON mode does not prompt. The browser form has an
-optional name field. Names must follow the 32 UTF-8 byte Matter label limit.
+remains commissioned. Use **Rename** on the selected device or retry
+`device label set` with the returned node ID. The CLI prompts for a name on
+a terminal in text mode, or accepts `--name <name>` in any mode. JSON mode
+does not prompt. The browser form has an optional name field. Names must
+follow the 32 UTF-8 byte Matter label limit.
+
+The browser sends a separate label request with a 30-second write and
+confirmation timeout. It retries only a missing node for up to five seconds
+while the inventory catches up. If the page closes before it receives the
+commissioning result, the name request may never be sent.
 
 Both commands call the running matterctl HTTP service. They require its current
 Matter Server session to have synchronized inventory. `--server.url` and

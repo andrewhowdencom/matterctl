@@ -25,6 +25,20 @@ If you see **Only network sharing is available**, complete the missing setup
 on Matter Server, then reopen **Add device**. The browser never needs your
 Thread dataset.
 
+## Name or rename a paired device
+
+1. On **Devices**, select the device. Check the node ID if several devices
+   have the same product name.
+2. With the device online and the connection **Live**, choose **Rename**.
+3. Enter a name of up to 32 UTF-8 bytes and choose **Save name**. To remove
+   an existing label, empty the field and choose **Clear name**.
+
+The browser sends the name separately once pairing returns the node ID.
+Keep the page open until the name is confirmed. If pairing succeeded but
+naming failed, choose **Rename device** in the result or return to **Devices**
+later. Check the current name before retrying an unconfirmed write. You
+don't need to pair the device again.
+
 ## Share an existing Matter light
 
 Use this procedure for a Matter light already working in Google Home. The

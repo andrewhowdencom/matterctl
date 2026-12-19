@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { relationships, applyEvent, applyInventory, beginCommission, commissionHelp, commissionOutcome, compactDeviceReadings, consumeNDJSON, deviceName, deviceOverview, deviceRole, deviceType, endpointName, endpointReadings, endpointState, orderedDevices, reconcileRemoval, semanticTagName, submitCommission, submitRemoval, switchAction, validCommissionCode, validDeviceName } from "./app.mjs";
+import { relationships, applyEvent, applyInventory, beginCommission, commissionHelp, commissionOutcome, compactDeviceReadings, consumeNDJSON, deviceName, deviceOverview, deviceRole, deviceType, endpointName, endpointReadings, endpointState, orderedDevices, reconcileRemoval, saveDeviceName, semanticTagName, submitCommission, submitRemoval, switchAction, validCommissionCode, validDeviceName } from "./app.mjs";
 
 const denLight = {
   node_id: "1",
@@ -133,19 +133,66 @@ test("optional device names follow Matter label limits", () => {
   for (const name of [" Den Light", "Den Light ", "line\nbreak", "é".repeat(17)]) assert.equal(validDeviceName(name), false, name);
 });
 
-test("commissioning writes a supplied name after the node is known", async () => {
+test("rename targets the exact node once, including when clearing a name", async () => {
+  const nodeID = "18446744069414584320";
+  const calls = [];
+  const fetchImpl = async (path, options) => {
+    assert.equal(path, "/api/v1/devices/label");
+    assert.equal(options.method, "POST");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.keepalive, true);
+    const body = JSON.parse(options.body);
+    calls.push(body);
+    return { status: 200, json: async () => ({ node_id: nodeID, endpoint: 0, label: body.label }) };
+  };
+  for (const name of ["Doorway Light", ""]) {
+    assert.deepEqual(await saveDeviceName(nodeID, name, { fetchImpl }), { kind: "success", name });
+  }
+  assert.equal((await saveDeviceName(nodeID, "é".repeat(17), { fetchImpl })).kind, "error");
+  assert.deepEqual(calls, ["Doorway Light", ""].map((label) => ({ target: nodeID, label, timeout_ms: 30000 })));
+});
+
+test("rename never replays failed or unconfirmed writes", async () => {
+  const confirmed = { node_id: "34", label: "Doorway Light", endpoint: 0 };
+  for (const [status, data, kind] of [
+    [200, { ...confirmed, node_id: "33" }, "uncertain"],
+    [200, { ...confirmed, label: "Different" }, "uncertain"],
+    [200, { ...confirmed, endpoint: 1 }, "uncertain"],
+    [200, null, "uncertain"],
+    [404, {}, "error"],
+    [409, {}, "error"],
+    [422, {}, "error"],
+    [502, { error: "device rejected the request" }, "error"],
+    [503, { error: "device is unavailable" }, "error"],
+    [504, {}, "uncertain"],
+    [0, {}, "uncertain"],
+  ]) {
+    let calls = 0;
+    const result = await saveDeviceName("34", "Doorway Light", { fetchImpl: async () => {
+      calls++;
+      if (!status) throw new Error("disconnected");
+      return { status, json: async () => data };
+    } });
+    assert.equal(result.kind, kind, String(status));
+    assert.equal(calls, 1);
+  }
+});
+
+test("commissioning gives naming its own deadline after the node is known", async () => {
   const calls = [];
   let labelAttempts = 0;
   const fetchImpl = async (path, options) => {
     calls.push({ path, body: JSON.parse(options.body) });
     if (path.endsWith("/commission")) return { status: 200, json: async () => ({ node_id: "42", product: "Lamp" }) };
     if (++labelAttempts === 1) return { status: 404, json: async () => ({ error: "device not found" }) };
-    return { status: 200, json: async () => ({ node_id: "42", label: "Den Light" }) };
+    options.signal.throwIfAborted();
+    return { status: 200, json: async () => ({ node_id: "42", endpoint: 0, label: "Den Light" }) };
   };
-  const operation = beginCommission("35325335079", { name: "Den Light", fetchImpl });
+  const operation = beginCommission("35325335079", { name: "Den Light", fetchImpl, timeoutMs: 20 });
   assert.deepEqual(await operation.result, { kind: "success", message: "Den Light was added as node 42." });
   assert.deepEqual(calls.map((call) => call.path), ["/api/v1/devices/commission", "/api/v1/devices/label", "/api/v1/devices/label"]);
-  assert.deepEqual(calls[1].body, { target: "42", label: "Den Light" });
+  assert.deepEqual(calls[1].body, { target: "42", label: "Den Light", timeout_ms: 30000 });
 });
 
 test("a rejected name reports the commissioned node without retrying", async () => {
@@ -158,6 +205,7 @@ test("a rejected name reports the commissioned node without retrying", async () 
   const outcome = await beginCommission("35325335079", { name: "Den Light", fetchImpl }).result;
   assert.equal(outcome.kind, "naming");
   assert.match(outcome.message, /Device added as node 42/);
+  assert.match(outcome.message, /Rename/);
   assert.equal(calls.length, 2);
 });
 
@@ -224,12 +272,17 @@ test("stopping a commission wait aborts the request and reports uncertainty", as
   assert.equal(aborted, true);
 });
 
-test("a stalled commission wait reaches the browser deadline", async () => {
-  const fetchImpl = (_path, { signal }) => new Promise((_resolve, reject) => {
+test("a lost commissioning reply leaves no target for the name and offers Rename", async () => {
+  const paths = [];
+  const fetchImpl = (path, { signal }) => new Promise((_resolve, reject) => {
+    paths.push(path);
     signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true });
   });
-  const operation = beginCommission("35325335079", { fetchImpl, timeoutMs: 1 });
-  assert.equal((await operation.result).kind, "uncertain");
+  const operation = beginCommission("35325335079", { name: "Doorway Light", fetchImpl, timeoutMs: 1 });
+  const outcome = await operation.result;
+  assert.equal(outcome.kind, "uncertain");
+  assert.match(outcome.message, /Rename/);
+  assert.deepEqual(paths, ["/api/v1/devices/commission"]);
 });
 
 

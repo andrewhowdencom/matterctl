@@ -59,6 +59,7 @@
           </div>
         </form>
         <div id="commission-status" class="commission-status" role="status" aria-live="polite" tabindex="-1" hidden></div>
+        <button id="commission-rename" class="text-button" type="button" aria-haspopup="dialog" aria-controls="rename-dialog" hidden>Rename device</button>
       </section>
 
       <section class="inventory" aria-labelledby="inventory-title">
@@ -86,7 +87,24 @@
       </section>
     </main>
 
-    <dialog id="remove-dialog" class="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-target remove-scope remove-automation">
+    <dialog id="rename-dialog" class="device-dialog" aria-labelledby="rename-title" aria-describedby="rename-target">
+      <form id="rename-form">
+        <h2 id="rename-title">Rename device</h2>
+        <p id="rename-target"></p>
+        <label for="rename-name">Device name</label>
+        <div class="commission-input-row">
+          <input id="rename-name" type="text" autocomplete="off" aria-describedby="rename-help" autofocus>
+        </div>
+        <p class="field-help" id="rename-help">Saved on the device as its Matter label. Leave blank to clear the label.</p>
+        <p id="rename-status" role="status"></p>
+        <div class="dialog-actions">
+          <button id="rename-cancel" class="text-button" type="button">Cancel</button>
+          <button id="rename-save" class="primary-button" type="submit">Save name</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="remove-dialog" class="device-dialog" aria-labelledby="remove-title" aria-describedby="remove-target remove-scope remove-automation">
       <form id="remove-form">
         <h2 id="remove-title">Remove from this controller?</h2>
         <p id="remove-target" class="remove-target"></p>
@@ -94,7 +112,7 @@
         <p id="remove-scope">If the device can’t be reached, only this controller’s record is removed. This doesn’t factory-reset the device or remove it from Google Home.</p>
         <p id="remove-automation">Automations that use this device may stop. Re-adding it won’t reconnect them automatically.</p>
         <p id="remove-unavailable" role="status" hidden></p>
-        <div class="remove-actions">
+        <div class="dialog-actions">
           <button id="remove-cancel" class="text-button" type="button" autofocus>Cancel</button>
           <button id="remove-confirm" class="primary-button danger-button" type="submit">Remove</button>
         </div>

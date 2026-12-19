@@ -43,11 +43,15 @@ export async function submitCommission(code, signal, fetchImpl = fetch) {
   return { status: response.status, data };
 }
 
+const invalidName = "Use a name of at most 32 UTF-8 bytes, without leading or trailing spaces or control characters.";
+const labelTimeoutMs = 30000;
+
 export async function submitLabel(nodeId, name, signal, fetchImpl = fetch) {
   const response = await fetchImpl("/api/v1/devices/label", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ target: nodeId, label: name }),
+    body: JSON.stringify({ target: nodeId, label: name, timeout_ms: labelTimeoutMs }),
+    keepalive: true,
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
@@ -62,21 +66,45 @@ export async function submitLabel(nodeId, name, signal, fetchImpl = fetch) {
   return { status: response.status, data };
 }
 
-async function labelAfterCommission(nodeId, name, signal, fetchImpl) {
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    const result = await submitLabel(nodeId, name, signal, fetchImpl);
-    if (result.status !== 404 || Date.now() >= deadline || signal.aborted) return result;
-    await new Promise((resolve) => setTimeout(resolve, 250));
+export async function saveDeviceName(nodeId, name, { afterCommission = false, fetchImpl = fetch } = {}) {
+  if (!validDeviceName(name)) return { kind: "error", message: invalidName };
+  // Give the label its own deadline even when pairing used the full five minutes.
+  const inventoryWait = afterCommission ? 5000 : 0;
+  const deadline = Date.now() + inventoryWait;
+  const signal = AbortSignal.timeout(inventoryWait + labelTimeoutMs + 5000);
+  try {
+    for (;;) {
+      const { status, data } = await submitLabel(nodeId, name, signal, fetchImpl);
+      // Only a missing new node is safe to retry. No write has been sent yet.
+      if (afterCommission && status === 404 && Date.now() < deadline && !signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      if (status === 200 && data?.node_id === nodeId && data.endpoint === 0 && data.label === name) {
+        return { kind: "success", name };
+      }
+      if (status === 400) return { kind: "error", message: invalidName };
+      if (status === 404) return { kind: "error", message: "This node isn’t in the device list." };
+      if (status === 409) return { kind: "error", message: "Another name is being saved. Try again shortly." };
+      if (status === 422) return { kind: "error", message: "This device doesn’t advertise a Matter label." };
+      if (status === 503 && data?.error === "device is unavailable") return { kind: "error", message: "The device is offline. Wait for it to reconnect." };
+      if (status === 503 && data?.error === "upstream Matter Server is unavailable") return { kind: "error", message: "Wait for Matter Server to reconnect." };
+      if (status === 502 && typeof data?.error === "string" && data.error.startsWith("device rejected the request")) return { kind: "error", message: "The device rejected the name." };
+      if (status === 504) return { kind: "uncertain", message: "The name wasn’t confirmed in time. Check the device list before trying again." };
+      break;
+    }
+  } catch {
+    // The device may have received the write even if the response was lost.
   }
+  return { kind: "uncertain", message: "Couldn’t confirm the name. Check the device list before trying again." };
 }
 
 export function commissionOutcome(result, naming) {
   if (result.status === 200 && typeof result.data?.node_id === "string" && result.data.node_id) {
-    if (naming && naming.status !== 200) {
-      return { kind: "naming", message: `Device added as node ${result.data.node_id}, but its name could not be confirmed. Use the device label set command with this node ID to name it later.` };
+    if (naming && naming.kind !== "success") {
+      return { kind: "naming", message: `Device added as node ${result.data.node_id}. ${naming.message} You can use Rename on this device without pairing again.` };
     }
-    if (naming?.status === 200) {
+    if (naming) {
       return { kind: "success", message: `${naming.name} was added as node ${result.data.node_id}.` };
     }
     return { kind: "success", message: `${deviceName(result.data)} was added as node ${result.data.node_id}.` };
@@ -96,25 +124,19 @@ export function commissionOutcome(result, naming) {
   return uncertainCommission;
 }
 
-const uncertainCommission = { kind: "uncertain", message: "The result is unknown. Matter Server may still be adding the device. Check the device list before trying again." };
+const uncertainCommission = { kind: "uncertain", message: "Matter Server may still be adding the device. Check the device list before trying again. If it appears without a name, select it and choose Rename." };
 
 export function beginCommission(code, { name = "", fetchImpl = fetch, timeoutMs = 5 * 60 * 1000 + 15 * 1000, onCommissioned = () => {} } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const result = submitCommission(code, controller.signal, fetchImpl)
+    .finally(() => clearTimeout(timer))
     .then(async (commission) => {
-      if (!name || commission.status !== 200 || !commission.data?.node_id) return commissionOutcome(commission);
+      if (!name || commission.status !== 200 || typeof commission.data?.node_id !== "string" || !commission.data.node_id) return commissionOutcome(commission);
       onCommissioned(commission.data.node_id);
-      let naming;
-      try {
-        naming = await labelAfterCommission(commission.data.node_id, name, controller.signal, fetchImpl);
-        if (naming.status === 200 && (naming.data?.node_id !== commission.data.node_id || naming.data?.label !== name)) naming = { status: 0 };
-      } catch {
-        naming = { status: 0 };
-      }
-      return commissionOutcome(commission, { ...naming, name });
-    }, () => commissionOutcome({ status: 0 }))
-    .finally(() => clearTimeout(timer));
+      const naming = await saveDeviceName(commission.data.node_id, name, { afterCommission: true, fetchImpl });
+      return commissionOutcome(commission, naming);
+    }, () => commissionOutcome({ status: 0 }));
   return { result, stop: () => { clearTimeout(timer); controller.abort(); } };
 }
 
@@ -440,15 +462,24 @@ function focusCard(device, stale, lastActions, ui, sendControl) {
   const heading = element("div", "device-heading");
   const identity = element("div", "device-identity");
   identity.append(element("h3", "device-name", deviceName(device)), element("p", "device-type", deviceType(device)));
+  const actions = element("div", "device-actions");
+  const rename = element("button", "text-button rename-device", "Rename");
+  rename.type = "button";
+  rename.setAttribute("aria-haspopup", "dialog");
+  rename.setAttribute("aria-controls", "rename-dialog");
+  rename.disabled = unavailable || removalPending(ui.removal);
+  rename.addEventListener("click", () => ui.renameDevice(device.node_id));
   const remove = element("button", "text-button remove-device", "Remove");
   remove.type = "button";
   remove.setAttribute("aria-haspopup", "dialog");
   remove.setAttribute("aria-controls", "remove-dialog");
   remove.disabled = stale || removalPending(ui.removal);
   remove.addEventListener("click", () => ui.confirmRemoval(device.node_id));
-  heading.append(identity, remove);
+  actions.append(rename, remove);
+  heading.append(identity, actions);
   header.append(top, heading);
-  if (stale) header.append(element("p", "remove-device-help", "Removal requires a live connection to Matter Server."));
+  if (stale) header.append(element("p", "device-action-help", "Wait for Matter Server to reconnect to rename or remove this device."));
+  else if (offline) header.append(element("p", "device-action-help", "The device must be online to rename it."));
   article.append(header);
 
   const list = element("div", "endpoint-list");
@@ -596,7 +627,7 @@ function deviceRow(device, stale, selected, select) {
   const copy = element("span", "device-row-copy");
   copy.append(element("span", "device-row-name", deviceName(device)));
   const overview = deviceOverview(device, unavailable);
-  copy.append(element("span", "device-row-summary", overview.join(" · ") || deviceType(device)));
+  copy.append(element("span", "device-row-summary", `Node ${device.node_id} · ${overview.join(" · ") || deviceType(device)}`));
   const status = element("span", "device-row-status");
   status.append(availabilityLabel(device, stale));
   button.append(deviceIcon(deviceRole(device)), copy, status);
@@ -697,6 +728,7 @@ function render(state, ui, sendControl) {
     grid.replaceChildren(emptyState("No devices yet", "No devices are commissioned to this Matter controller."));
   } else {
     const listScrollTop = grid.querySelector(".device-list-panel")?.scrollTop || 0;
+    const focusedAction = grid.querySelector(".device-actions button:focus")?.getAttribute("aria-controls");
     const ordered = orderedDevices(devices);
     const selected = ordered.find((device) => device.node_id === ui.selectedNodeID);
     const browser = element("div", `device-browser${selected ? " has-selection" : ""}`);
@@ -729,6 +761,9 @@ function render(state, ui, sendControl) {
     browser.append(listPanel, focusPanel);
     grid.replaceChildren(browser);
     listPanel.scrollTop = listScrollTop;
+    if (focusedAction) {
+      focusPanel.querySelector(`[aria-controls="${focusedAction}"]:not(:disabled)`)?.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -753,6 +788,15 @@ async function start() {
   const closeButton = document.querySelector("#commission-close");
   const revealButton = document.querySelector("#commission-reveal");
   const status = document.querySelector("#commission-status");
+  const commissionRename = document.querySelector("#commission-rename");
+  const renameDialog = document.querySelector("#rename-dialog");
+  const renameInput = document.querySelector("#rename-name");
+  const renameSave = document.querySelector("#rename-save");
+  const renameCancel = document.querySelector("#rename-cancel");
+  const renameStatus = document.querySelector("#rename-status");
+  let renameTargetID = null;
+  let savingName = false;
+  let renameMessage = "";
   const removeDialog = document.querySelector("#remove-dialog");
   const removeForm = document.querySelector("#remove-form");
   const removeCancel = document.querySelector("#remove-cancel");
@@ -766,6 +810,67 @@ async function start() {
   let removeTargetID = null;
 
   const liveDevice = (nodeID) => state.inventory?.devices?.find((device) => device.node_id === nodeID);
+
+  function updateRenameDialog() {
+    const device = liveDevice(renameTargetID);
+    const notice = state.status !== "ready" ? "Wait for Matter Server to reconnect."
+      : !device ? "This node is no longer in the device list."
+      : device.available === false ? "The device is offline. Wait for it to reconnect." : "";
+    renameSave.disabled = savingName || Boolean(notice) || renameInput.value === (device?.label || "");
+    renameInput.readOnly = savingName;
+    renameCancel.disabled = savingName;
+    renameSave.textContent = savingName ? "Saving…" : !renameInput.value && device?.label ? "Clear name" : "Save name";
+    const message = savingName ? "" : notice || renameMessage;
+    if (renameStatus.textContent !== message) renameStatus.textContent = message;
+  }
+
+  ui.renameDevice = (nodeID, suggestedName) => {
+    const device = liveDevice(nodeID);
+    if (!device || device.available === false || state.status !== "ready" || removalPending(ui.removal)) return;
+    renameTargetID = nodeID;
+    document.querySelector("#rename-target").textContent = `${deviceName(device)} · Node ${nodeID}`;
+    renameInput.value = suggestedName ?? device.label ?? "";
+    renameMessage = "";
+    updateRenameDialog();
+    renameDialog.showModal();
+    renameInput.select();
+  };
+  commissionRename.addEventListener("click", () => {
+    const suggestedName = nameInput.value;
+    selectNode(ui, commissionedNodeID);
+    closeButton.click();
+    ui.renameDevice(commissionedNodeID, suggestedName);
+  });
+  renameInput.addEventListener("input", () => {
+    renameMessage = "";
+    updateRenameDialog();
+  });
+  renameCancel.addEventListener("click", () => renameDialog.close());
+  renameDialog.addEventListener("cancel", (event) => {
+    if (savingName) event.preventDefault();
+  });
+  renameDialog.addEventListener("close", () => {
+    renameTargetID = null;
+    (document.querySelector(".rename-device:not(:disabled)") || document.querySelector(".device-focus-title") || addButton).focus();
+  });
+  document.querySelector("#rename-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (renameSave.disabled) return;
+    const nodeID = renameTargetID;
+    const name = renameInput.value;
+    savingName = true;
+    updateRenameDialog();
+    const result = await saveDeviceName(nodeID, name);
+    savingName = false;
+    if (result.kind === "success") {
+      renameDialog.close();
+    } else {
+      renameMessage = result.message;
+      updateRenameDialog();
+      renameInput.focus();
+    }
+    if (result.kind !== "error") await refresh();
+  });
 
   function updateRemovalDialog() {
     const device = liveDevice(removeTargetID);
@@ -862,6 +967,7 @@ async function start() {
       ui.open.delete(removal.device.node_id);
       if (ui.selectedNodeID === removal.device.node_id) selectNode(ui, null);
     }
+    if (renameDialog.open) updateRenameDialog();
     if (removeDialog.open) updateRemovalDialog();
     removalStatus.hidden = !removal;
     removalStatus.classList.toggle("is-success", removal?.kind === "success");
@@ -880,6 +986,9 @@ async function start() {
     status.hidden = !commissionMessage;
     status.className = `commission-status${commissionMessage ? ` commission-${commissionMessage.kind}` : ""}`;
     status.textContent = commissionMessage?.message || "";
+    commissionRename.hidden = commissionMessage?.kind !== "naming";
+    const added = liveDevice(commissionedNodeID);
+    commissionRename.disabled = state.status !== "ready" || !added || added.available === false || removalPending(ui.removal);
   }
   ui.render = renderAll;
 
@@ -939,7 +1048,7 @@ async function start() {
       return;
     }
     if (!validDeviceName(name)) {
-      commissionMessage = { kind: "invalid", message: "Use a name of at most 32 UTF-8 bytes, without leading or trailing spaces or control characters." };
+      commissionMessage = { kind: "invalid", message: invalidName };
       renderAll();
       nameInput.focus();
       return;
