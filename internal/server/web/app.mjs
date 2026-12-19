@@ -1049,4 +1049,4 @@ async function start() {
   }
 }
 
-if (typeof document !== "undefined") start();
+if (typeof document !== "undefined" && document.querySelector("#devices")) start();

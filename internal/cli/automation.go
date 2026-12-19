@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -99,8 +101,8 @@ func automationCommand(config *viper.Viper) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				programs = len(loaded)
-				for _, program := range loaded {
+				programs = len(loaded.Programs)
+				for _, program := range loaded.Programs {
 					if program.Info.Error != "" {
 						return fmt.Errorf("%s: %s", program.Info.ID, program.Info.Error)
 					}
@@ -168,20 +170,24 @@ func automationCommand(config *viper.Viper) *cobra.Command {
 	return command
 }
 
-func configuredPrograms(ctx context.Context, config *viper.Viper) ([]automation.Program, error) {
+func configuredPrograms(ctx context.Context, config *viper.Viper) (*automation.ProgramSet, error) {
 	var configs []automation.Config
-	if err := config.UnmarshalKey("automations", &configs); err != nil {
-		return nil, fmt.Errorf("read automations: %w", err)
+	if err := config.UnmarshalKey("automations", &configs, func(c *mapstructure.DecoderConfig) { c.ErrorUnused = true }); err != nil {
+		return nil, fmt.Errorf("read automations (put endpoint assignments in bindings.yaml): %w", err)
 	}
-	return automation.LoadPrograms(ctx, config.GetString("automation.directory"), configs)
+	path := config.GetString("automation.bindings")
+	if path == "" {
+		path = filepath.Join(filepath.Dir(config.GetString("history.path")), "bindings.yaml")
+	}
+	return automation.LoadPrograms(ctx, config.GetString("automation.directory"), configs, path)
 }
 
 func loadAutomation(ctx context.Context, config *viper.Viper, id string) (*automation.Engine, error) {
-	programs, err := configuredPrograms(ctx, config)
+	set, err := configuredPrograms(ctx, config)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range programs {
+	for _, p := range set.Programs {
 		if p.Info.ID == id {
 			if p.Info.Error != "" {
 				return nil, fmt.Errorf("%s: %s", id, p.Info.Error)

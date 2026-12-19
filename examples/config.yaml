@@ -2,48 +2,22 @@ automations:
   - id: bedroom-on
     name: Bedroom on
     type: button-power
-    inputs:
-      button: {device: Bedroom Remote, endpoint: 1}
-      targets: [{device: Bedroom Light, endpoint: 1}]
     parameters: {power: "on"}
   - id: bedroom-bright
     name: Bedroom bright
     type: bilresa-two-button-lights
-    inputs:
-      button: {device: Bedroom Remote, endpoint: 1}
-      targets: [{device: Bedroom Light, endpoint: 1}]
     parameters: {brightness: 100, kelvin: 4000}
   - id: bedroom-off
     name: Bedroom off
     type: button-power
-    inputs:
-      button: {device: Bedroom Remote, endpoint: 2}
-      targets: [{device: Bedroom Light, endpoint: 1}]
     parameters: {power: "off"}
   - id: bedroom-night
     name: Bedroom night
     type: bilresa-two-button-lights
-    inputs:
-      button: {device: Bedroom Remote, endpoint: 2}
-      targets: [{device: Bedroom Light, endpoint: 1}]
     parameters: {brightness: 1, kelvin: warmest}
   - id: study-wheel
     name: Study wheel
     type: bilresa-scroll-wheel-lights
-    inputs:
-      targets: [{device: Study Light, endpoint: 1}]
-      colour_up: {device: Study Wheel, endpoint: 1}
-      colour_down: {device: Study Wheel, endpoint: 2}
-      colour_button: {device: Study Wheel, endpoint: 3}
-      temperature_up: {device: Study Wheel, endpoint: 4}
-      temperature_down: {device: Study Wheel, endpoint: 5}
-      temperature_button: {device: Study Wheel, endpoint: 6}
-      brightness_up: {device: Study Wheel, endpoint: 7}
-      brightness_down: {device: Study Wheel, endpoint: 8}
-      brightness_button: {device: Study Wheel, endpoint: 9}
   - id: den-presence
     name: Den presence
     type: den-presence
-    inputs:
-      sensor: {device: Den Presence Sensor, endpoint: 1}
-      targets: [{device: Den Light, endpoint: 1}]

@@ -1,60 +1,67 @@
 # Configure and preview automations
 
-A definition describes behaviour. Each entry under `automations` in
+Keep the instance ID, name, behaviour and parameters in
 `$XDG_CONFIG_HOME/matterctl/config.yaml` (usually
-`~/.config/matterctl/config.yaml`) binds that behaviour to your endpoints.
-Edit the configuration and restart the service to apply changes.
+`~/.config/matterctl/config.yaml`). All endpoint assignments live in
+`bindings.yaml`. The service reads both files on startup and saves
+[browser edits](inspect-activity.md#edit-bindings) immediately.
 
 ## Bind a button
 
-This complete example needs no script. A short release on endpoint 1 of
-node 26 switches on both targets. Use your own node IDs and endpoints.
+Add an instance to `config.yaml`. Use a unique, stable ID of 1–96 letters,
+digits, underscores or hyphens starting with a letter or digit. The ID
+identifies the instance in bindings, history and saved pauses. Avoid reusing
+IDs. The optional name appears in the browser.
 
 ```yaml
 automations:
   - id: bedroom-on
     name: Bedroom on
     type: button-power
-    inputs:
-      button: {device: 26, endpoint: 1}
-      targets:
-        - {device: Bedroom Light, endpoint: 1}
-        - {device: 14, endpoint: 1}
-    parameters:
-      power: "on"
+    parameters: {power: "on"}
 ```
 
-Use `matterctl device list`, `matterctl device inspect 26` and
-`matterctl event watch --device 26` to identify the endpoints. Press each
-button and check which endpoint reports the gesture. Add a second instance
-with its own ID, the other button endpoint and `power: "off"` to switch off.
+Restart the service and open **Automations → Edit bindings**. Choose the
+button and check both targets. A short release on that button will switch
+on both devices. A missing file or role leaves that role unbound until you
+assign endpoints. You can also prepare the file before starting the service.
 
-- **id** identifies the instance in history and saved pauses. Use a unique
-  stable ID of 1–96 letters, digits, underscores or hyphens starting with
-  a letter or digit. Changing it creates a new identity.
-- **name** is optional and appears in the browser. It defaults to the ID.
-- **type** selects the built-in `button-power` or the base name of a
-  Starlark file without `.star`. Only configured definitions run.
-- **inputs** supplies individual endpoints or nonempty lists. A device is
-  a numeric node ID or an exact, unique Matter node label. A label stays
-  pinned to the first resolved node until restart. Use IDs to keep identity
-  across restarts. Update the configuration after replacing a node.
-- **parameters** supplies values specific to that behaviour. A definition
-  decides which events to subscribe to.
+```yaml
+bedroom-on:
+  button: [{device: "26", endpoint: 1}]
+  targets:
+    - {device: "Bedroom Light", endpoint: 1}
+    - {device: "14", endpoint: 1}
+```
 
-## Migrate saved rules
+Each key under the instance ID names a role declared by the definition.
+Use a list even for a single endpoint. A selector can be a node ID or an
+exact, unique device label. A label stays pinned to its first resolved
+node until restart. The browser uses node IDs for new selections.
 
-Back up your existing configuration and scripts. Previously, every
-`.star` file registered rules at startup. Move each household-specific
-device selection and endpoint number into `config.yaml`. The old `device()`
-function is no longer available. Existing history keeps the old filenames.
-Before switching over, check for paused files and omit their instances
-until you want to enable them. File pauses do not transfer to new IDs.
+Use `matterctl device inspect 26` and `matterctl event watch --device 26`
+to find the endpoint for each gesture. Add a second instance with its own
+ID and `power: "off"` to switch off.
 
-For a new setup, `task automation:example` copies the example definitions
-and configuration. For an existing setup, merge the relevant entries from
-[config.yaml](../../examples/config.yaml) and copy the matching definitions
-to `~/.config/matterctl/automations/`. Replace the sample selectors.
+## Migrate saved bindings
+
+1. Back up `config.yaml`, the definitions and the
+   [state directory](inspect-activity.md#storage-and-backup).
+2. Move each instance's `inputs` mapping into `bindings.yaml` under its
+   instance ID. Wrap each single endpoint in a list as shown above. Leave
+   existing lists in order. Remove the entire `inputs` field from each
+   instance. The loader rejects inline assignments.
+3. For local runs, place the file beside `history.db`, usually in
+   `~/.local/state/matterctl/`. For the installed service, place it at
+   `/var/lib/matterctl/bindings.yaml` with owner `65532:65532` and mode
+   `0600`. Keep the installed configuration and definitions readable by
+   that user.
+4. Run `task install` and verify the endpoints on **Automations**.
+
+For a new setup, `task automation:example` copies unbound instances and
+definitions. See the [example configuration](../../examples/config.yaml)
+and its [bindings](../../examples/bindings.yaml). The combined example has
+[its own bindings](../../examples/combined-bindings.yaml).
 
 | Behaviour | Definition and bindings |
 | --- | --- |
@@ -73,9 +80,16 @@ The container user must be able to read these files.
 
 ## Preview without sending commands
 
+`check`, `watch` and `replay` read the local bindings file. Use
+`--automation.bindings`, `MATTERCTL_AUTOMATION_BINDINGS` or the nested
+`automation.bindings` configuration key to select a different path.
+Relative paths in YAML resolve beside the configuration file. For a live
+service on another machine, use `matterctl automation list --output json`
+to see the current assignments.
+
 ```sh
 task build
-./bin/matterctl --config examples/config.yaml --automation.directory examples automation check
+./bin/matterctl --config examples/config.yaml --automation.directory examples --automation.bindings examples/bindings.yaml automation check
 ./bin/matterctl automation check
 ./bin/matterctl automation watch bedroom-on
 ./bin/matterctl event watch --output json > events.ndjson

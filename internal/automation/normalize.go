@@ -217,6 +217,9 @@ func (e *Engine) resolve() {
 }
 
 func (e *Engine) problem(ref *deviceRef) string {
+	if ref.selector == "" {
+		return "Unbound"
+	}
 	if !e.ready {
 		return "Waiting for inventory"
 	}
@@ -264,7 +267,7 @@ func supports(ep api.Endpoint, capability string) bool {
 
 func (r *deviceRef) binding() api.Binding {
 	return api.Binding{
-		Role: r.role, Device: r.selector, NodeID: r.resolved, Label: r.label, Endpoint: r.endpoint,
+		Many: r.many, Role: r.role, Device: r.selector, NodeID: r.resolved, Label: r.label, Endpoint: r.endpoint,
 		Capabilities: r.capabilities, Source: r.source, Error: r.problem,
 	}
 }

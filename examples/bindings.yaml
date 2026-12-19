@@ -1,0 +1,26 @@
+bedroom-on:
+  button: [{device: "Bedroom Remote", endpoint: 1}]
+  targets: [{device: "Bedroom Light", endpoint: 1}]
+bedroom-bright:
+  button: [{device: "Bedroom Remote", endpoint: 1}]
+  targets: [{device: "Bedroom Light", endpoint: 1}]
+bedroom-off:
+  button: [{device: "Bedroom Remote", endpoint: 2}]
+  targets: [{device: "Bedroom Light", endpoint: 1}]
+bedroom-night:
+  button: [{device: "Bedroom Remote", endpoint: 2}]
+  targets: [{device: "Bedroom Light", endpoint: 1}]
+study-wheel:
+  targets: [{device: "Study Light", endpoint: 1}]
+  colour_up: [{device: "Study Wheel", endpoint: 1}]
+  colour_down: [{device: "Study Wheel", endpoint: 2}]
+  colour_button: [{device: "Study Wheel", endpoint: 3}]
+  temperature_up: [{device: "Study Wheel", endpoint: 4}]
+  temperature_down: [{device: "Study Wheel", endpoint: 5}]
+  temperature_button: [{device: "Study Wheel", endpoint: 6}]
+  brightness_up: [{device: "Study Wheel", endpoint: 7}]
+  brightness_down: [{device: "Study Wheel", endpoint: 8}]
+  brightness_button: [{device: "Study Wheel", endpoint: 9}]
+den-presence:
+  sensor: [{device: "Den Presence Sensor", endpoint: 1}]
+  targets: [{device: "Den Light", endpoint: 1}]

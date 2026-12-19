@@ -30,6 +30,10 @@ type instance struct {
 
 // Manager keeps runtime binding health and durable instance pauses.
 type Manager struct {
+	// Serialize engine replacement with stream updates. Acquire before mu.
+	events       sync.Mutex
+	bindingsPath string
+	bindings     map[string]api.BindingInputs
 	mu           sync.RWMutex
 	instances    []*instance
 	byID         map[string]*instance
@@ -44,13 +48,13 @@ func DisabledManager(err error) *Manager {
 	return &Manager{byID: map[string]*instance{}, startupError: err.Error()}
 }
 
-func NewManager(ctx context.Context, programs []Program, pauses PauseStore, recorder ActivityRecorder, logger *slog.Logger) (*Manager, error) {
-	m := &Manager{byID: map[string]*instance{}, pauses: pauses, recorder: recorder, logger: logger}
+func NewManager(ctx context.Context, set *ProgramSet, pauses PauseStore, recorder ActivityRecorder, logger *slog.Logger) (*Manager, error) {
+	m := &Manager{byID: map[string]*instance{}, pauses: pauses, recorder: recorder, logger: logger, bindingsPath: set.path, bindings: set.bindings}
 	paused, err := pauses.PausedFiles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read persisted automation pauses: %w", err)
 	}
-	for _, p := range programs {
+	for _, p := range set.Programs {
 		item := &instance{info: p.Info, engine: p.Engine, epoch: map[target]uint64{}}
 		id := item.info.ID
 		item.info.Paused = paused[id]
@@ -213,6 +217,7 @@ func (m *Manager) Run(ctx context.Context, source api.DeviceSource, executor Exe
 					m.record(api.HistoryEntry{Kind: "automation.error", Summary: decodeErr.Error(), NodeID: event.NodeID, Outcome: "failed"})
 					continue
 				}
+				m.events.Lock()
 				for _, item := range m.instances {
 					if item.engine == nil {
 						continue
@@ -231,18 +236,21 @@ func (m *Manager) Run(ctx context.Context, source api.DeviceSource, executor Exe
 						m.executeFiring(ctx, executor, item, firing, d)
 					}
 				}
+				m.events.Unlock()
 			}
 			if ctx.Err() != nil {
 				return
 			}
 			err = api.ErrUnavailable
 		}
+		m.events.Lock()
 		for _, item := range m.instances {
 			if item.engine != nil {
 				item.engine.applyInventory(api.Inventory{})
 				m.refresh(item)
 			}
 		}
+		m.events.Unlock()
 		m.record(api.HistoryEntry{Kind: "automation.stream_gap",
 			Summary: "automation event stream interrupted; resubscribing", Outcome: "unknown"})
 		m.logger.Warn("automation stream interrupted; resubscribing", "error", err)
@@ -307,7 +315,7 @@ func (m *Manager) executeFiring(ctx context.Context, executor Executor, item *in
 				}
 				current, paused := m.ticket(item, src, key)
 				if paused || current != stamp {
-					entry.Summary = fmt.Sprintf("%s %s on node %s skipped after pause or outage", entry.File, action.Kind, action.NodeID)
+					entry.Summary = fmt.Sprintf("%s %s on node %s skipped after pause, binding change or outage", entry.File, action.Kind, action.NodeID)
 					entry.Outcome = "skipped"
 					entry.Details = mustActionJSON(action)
 					m.record(entry)

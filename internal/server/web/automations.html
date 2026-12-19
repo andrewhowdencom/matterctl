@@ -23,7 +23,7 @@
         <div>
           <p class="eyebrow">Configured relationships</p>
           <h1>Automations<span class="title-dot">.</span></h1>
-          <p class="intro-copy">Bindings come from config.yaml. Resume waits for a new trigger.</p>
+          <p class="intro-copy">Choose which endpoints trigger each automation and which ones it controls.</p>
         </div>
       </section>
       <section class="inventory" aria-labelledby="list-title">
@@ -37,5 +37,20 @@
     </main>
     <footer class="site-footer"><span>matterctl</span><span>Reported Matter state · Local network</span></footer>
   </div>
+  <dialog id="binding-editor" aria-labelledby="edit-title">
+    <form>
+      <header>
+        <p class="eyebrow">Edit bindings</p>
+        <h2 id="edit-title"></h2>
+        <p class="field-help">Changes apply on the next trigger. Clearing a role leaves it unbound until you reconnect it.</p>
+      </header>
+      <div id="roles"></div>
+      <p class="binding-error" role="alert" hidden></p>
+      <footer>
+        <button type="button" class="text-button">Cancel</button>
+        <button type="submit" class="primary-button" disabled>Save bindings</button>
+      </footer>
+    </form>
+  </dialog>
 </body>
 </html>

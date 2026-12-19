@@ -51,10 +51,24 @@ replaying past triggers. A broken definition fails its instances independently.
 Duplicate or malformed IDs prevent loading the configuration. The browser
 renders configured relationships from the manager even before a rule fires.
 
+The service owns `bindings.yaml` beside the history database. This file maps
+instance IDs to role names and ordered endpoint lists. A missing file or
+role leaves the corresponding inputs unbound. Definitions declare the
+roles, so an instance remains editable with no assignments. Both CLI
+previews and the service load the same format. The main configuration
+rejects inline endpoint assignments.
+
+An edit checks the revision and endpoint capabilities, registers a
+replacement engine against the current inventory, then atomically replaces
+the file before publishing the engine. Stream processing and edits are
+serialized. Unchanged selectors retain pinned node IDs, occupancy baselines
+carry over and pause state stays with the instance.
+
 Each target (node ID and endpoint) has an ordered queue shared by instances.
 A slow endpoint cannot block the event reader or other endpoints. A failed
 command ends that endpoint's batch. Queued work is invalidated when an
-instance pauses or a participating source or target becomes unavailable.
+instance pauses, its bindings change or a participating endpoint becomes
+unavailable.
 The Matter adapter checks advertised commands and confirms reported state.
 Manual requests use the same per-endpoint busy guard. The SQLite database
 keys pauses and new history by stable instance ID. If pause state cannot be
@@ -207,7 +221,7 @@ path updates browser inventory, history, and automation state.
 The CLI resolves a node ID or exact node label before confirmation, then sends
 only the ID. The browser sends the selected ID after an explicit confirmation;
 like commissioning, the endpoint rejects a foreign Origin but trusts LAN
-clients. Neither client changes or rebinds automation rules.
+clients. Removing a device leaves its automation bindings in place.
 
 ## Observability
 

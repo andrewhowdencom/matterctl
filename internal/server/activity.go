@@ -74,31 +74,52 @@ func addActivityRoutes(mux *http.ServeMux, o options, logger *slog.Logger) {
 		}
 		jsonResponse(w, logger, span, instances, nil)
 	})
-	mux.HandleFunc("PUT "+api.AutomationsPath+"/{id}/pause", func(w http.ResponseWriter, r *http.Request) {
-		ctx, span := requestSpan(r, o, "pause-automation", api.AutomationsPath)
-		defer span.End()
-		if !sameOriginRequest(r) {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(api.ErrorResponse{Error: "cross-origin automation request rejected"})
-			return
-		}
-		paused, err := readPauseRequest(w, r)
-		var item api.Automation
-		if err == nil {
-			if o.automations == nil {
-				err = api.ErrUnavailable
-			} else {
-				item, err = o.automations.SetAutomationPaused(ctx, r.PathValue("id"), paused)
+	for _, action := range []string{"pause", "bindings"} {
+		path := api.AutomationsPath + "/{id}/" + action
+		mux.HandleFunc("PUT "+path, func(w http.ResponseWriter, r *http.Request) {
+			ctx, span := requestSpan(r, o, action+"-automation", path)
+			defer span.End()
+			if !sameOriginRequest(r) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(api.ErrorResponse{Error: "cross-origin automation request rejected"})
+				return
 			}
-		}
-		if err != nil {
-			jsonResponse(w, logger, span, api.ErrorResponse{Error: err.Error()}, err)
-			return
-		}
-		jsonResponse(w, logger, span, item, nil)
-	})
+			var item api.Automation
+			var err error
+			id := r.PathValue("id")
+			switch {
+			case o.automations == nil:
+				err = api.ErrUnavailable
+			case action == "bindings":
+				var edit api.BindingEdit
+				if err = readAutomationRequest(w, r, 64<<10, &edit); err == nil {
+					if edit.Revision == "" || len(edit.Inputs) == 0 {
+						err = api.ErrInvalidRequest
+					} else {
+						item, err = o.automations.SetAutomationBindings(ctx, id, edit)
+					}
+				}
+			default:
+				var request struct {
+					Paused *bool `json:"paused"`
+				}
+				if err = readAutomationRequest(w, r, 128, &request); err == nil {
+					if request.Paused == nil {
+						err = api.ErrInvalidRequest
+					} else {
+						item, err = o.automations.SetAutomationPaused(ctx, id, *request.Paused)
+					}
+				}
+			}
+			if err != nil {
+				jsonResponse(w, logger, span, api.ErrorResponse{Error: err.Error()}, err)
+				return
+			}
+			jsonResponse(w, logger, span, item, nil)
+		})
+	}
 }
 
 func parseHistoryQuery(r *http.Request) (api.HistoryQuery, error) {
@@ -157,19 +178,15 @@ func parseHistoryQuery(r *http.Request) (api.HistoryQuery, error) {
 	return query, nil
 }
 
-func readPauseRequest(w http.ResponseWriter, r *http.Request) (bool, error) {
+func readAutomationRequest(w http.ResponseWriter, r *http.Request, limit int64, request any) error {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		return false, errors.Join(api.ErrInvalidRequest, errors.New("Content-Type must be application/json"))
+		return errors.Join(api.ErrInvalidRequest, errors.New("Content-Type must be application/json"))
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 128)
-	var request struct {
-		Paused *bool `json:"paused"`
-	}
-	decoder := json.NewDecoder(r.Body)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF || request.Paused == nil {
-		return false, errors.Join(api.ErrInvalidRequest, errors.New("provide one paused Boolean"))
+	if decoder.Decode(request) != nil || decoder.Decode(new(any)) != io.EOF {
+		return api.ErrInvalidRequest
 	}
-	return *request.Paused, nil
+	return nil
 }

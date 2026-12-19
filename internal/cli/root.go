@@ -37,10 +37,12 @@ func NewCommand() (*cobra.Command, error) {
 				return err
 			}
 			// Resolve a relative YAML path beside config.yaml, including in the container.
-			const key = "automation.directory"
-			if config.InConfig(key) && !cmd.Flags().Changed(key) && os.Getenv("MATTERCTL_AUTOMATION_DIRECTORY") == "" {
-				if path := config.GetString(key); !filepath.IsAbs(path) {
-					config.Set(key, filepath.Join(filepath.Dir(config.ConfigFileUsed()), path))
+			for _, key := range []string{"automation.directory", "automation.bindings"} {
+				env := "MATTERCTL_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
+				if config.InConfig(key) && !cmd.Flags().Changed(key) && os.Getenv(env) == "" {
+					if path := config.GetString(key); path != "" && !filepath.IsAbs(path) {
+						config.Set(key, filepath.Join(filepath.Dir(config.ConfigFileUsed()), path))
+					}
 				}
 			}
 			var level slog.Level
@@ -55,13 +57,14 @@ func NewCommand() (*cobra.Command, error) {
 	root.PersistentFlags().String("log-level", "info", "Log level: debug, info, warn, or error")
 	root.PersistentFlags().String("server.url", "http://127.0.0.1:8081", "matterctl service URL (MATTERCTL_SERVER_URL)")
 	root.PersistentFlags().String("automation.directory", filepath.Join(xdg.ConfigHome, "matterctl", "automations"), "Starlark rule directory (MATTERCTL_AUTOMATION_DIRECTORY)")
+	root.PersistentFlags().String("automation.bindings", "", "Endpoint bindings file beside history.db (MATTERCTL_AUTOMATION_BINDINGS)")
 	root.PersistentFlags().String("history.path", filepath.Join(xdg.StateHome, "matterctl", "history.db"), "Durable history database (MATTERCTL_HISTORY_PATH)")
 	root.PersistentFlags().Duration("request.timeout", 5*time.Second, "CLI request deadline (MATTERCTL_REQUEST_TIMEOUT)")
 	root.PersistentFlags().String("output", "text", "Output format: text or json (MATTERCTL_OUTPUT)")
 	if err := config.BindPFlag("log.level", root.PersistentFlags().Lookup("log-level")); err != nil {
 		return nil, fmt.Errorf("bind log level: %w", err)
 	}
-	for _, name := range []string{"server.url", "automation.directory", "history.path", "request.timeout", "output"} {
+	for _, name := range []string{"server.url", "automation.directory", "automation.bindings", "history.path", "request.timeout", "output"} {
 		if err := config.BindPFlag(name, root.PersistentFlags().Lookup(name)); err != nil {
 			return nil, fmt.Errorf("bind %s: %w", name, err)
 		}

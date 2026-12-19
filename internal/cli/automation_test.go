@@ -25,12 +25,16 @@ on(short_release(button), lambda event: [toggle(den)])
 	config := filepath.Join(directory, "config.yaml")
 	if err := os.WriteFile(config, []byte(`automation:
   directory: .
+  bindings: bindings.yaml
 automations:
   - id: test
     type: rules
-    inputs:
-      light: {device: Den Light, endpoint: 1}
-      button: {device: 2, endpoint: 9}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "bindings.yaml"), []byte(`test:
+  light: [{device: Den Light, endpoint: 1}]
+  button: [{device: 2, endpoint: 9}]
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -71,5 +75,26 @@ automations:
 	}
 	if !strings.Contains(output.String(), "button.short_press node=2 endpoint=9 -> toggle(node=1 endpoint=1)") {
 		t.Fatalf("unexpected preview: %s", output.String())
+	}
+}
+
+func TestAutomationRejectsInlineInputs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(`automations:
+  - id: test
+    type: button-power
+    parameters: {power: "on"}
+    inputs:
+      button: {device: 2, endpoint: 9}
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := NewCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SetArgs([]string{"--config", path, "automation", "check"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "bindings.yaml") {
+		t.Fatalf("expected migration guidance, got %v", err)
 	}
 }

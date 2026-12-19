@@ -42,7 +42,7 @@ func TestManagerKeepsHealthyInstanceAndDurablePause(t *testing.T) {
 	c.ID = "good"
 	other := buttonConfig()
 	other.ID = "other"
-	programs, err := LoadPrograms(t.Context(), t.TempDir(), []Config{{ID: "bad", Type: "missing"}, c, other})
+	programs, err := LoadPrograms(t.Context(), t.TempDir(), []Config{{ID: "bad", Type: "missing"}, c, other}, t.TempDir()+"/bindings.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,11 @@ func TestManagerPauseStopsRemainingActions(t *testing.T) {
 }
 
 func TestQueuedCommandsDoNotReplayAfterTargetRecovery(t *testing.T) {
-	programs, err := LoadPrograms(t.Context(), t.TempDir(), []Config{buttonConfig()})
+	path := t.TempDir() + "/bindings.yaml"
+	if err := writeBindings(path, map[string]api.BindingInputs{"test": buttonInputs()}); err != nil {
+		t.Fatal(err)
+	}
+	programs, err := LoadPrograms(t.Context(), t.TempDir(), []Config{buttonConfig()}, path)
 	if err != nil {
 		t.Fatal(err)
 	}

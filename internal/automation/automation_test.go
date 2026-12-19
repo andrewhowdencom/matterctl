@@ -10,22 +10,29 @@ import (
 	"github.com/andrewhowdencom/matterctl/internal/api"
 )
 
-func endpoint(device string, id int) any { return map[string]any{"device": device, "endpoint": id} }
-
-func buttonConfig() Config {
-	return Config{ID: "test", Type: "button-power", Inputs: map[string]any{"button": endpoint("2", 9), "targets": []any{endpoint("Den Light", 1)}}, Parameters: map[string]any{"power": "on"}}
+func endpoint(device string, id uint16) api.EndpointBinding {
+	return api.EndpointBinding{Device: device, Endpoint: id}
 }
 
-func example(t *testing.T, c Config) *Engine {
+func buttonConfig() Config {
+	return Config{ID: "test", Type: "button-power", Parameters: map[string]any{"power": "on"}}
+}
+
+func buttonInputs() api.BindingInputs {
+	return api.BindingInputs{"button": {endpoint("2", 9)}, "targets": {endpoint("Den Light", 1)}}
+}
+
+func example(t *testing.T, c Config, inputs api.BindingInputs) *Engine {
 	t.Helper()
-	programs, err := LoadPrograms(t.Context(), "../../examples", []Config{c})
+	source, err := definition("../../examples", c.Type)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if programs[0].Info.Error != "" {
-		t.Fatal(programs[0].Info.Error)
+	e, err := instantiate(t.Context(), c, inputs, source)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return programs[0].Engine
+	return e
 }
 
 func TestTwoButtonRoomBindings(t *testing.T) {
@@ -45,7 +52,8 @@ func TestTwoButtonRoomBindings(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := buttonConfig()
-			c.Inputs["button"] = endpoint("2", int(test.endpoint))
+			inputs := buttonInputs()
+			inputs["button"] = []api.EndpointBinding{endpoint("2", test.endpoint)}
 			if test.eventID == 2 {
 				c.Type = "bilresa-two-button-lights"
 				temperature := any("warmest")
@@ -56,7 +64,7 @@ func TestTwoButtonRoomBindings(t *testing.T) {
 			} else {
 				c.Parameters["power"] = test.values[0]
 			}
-			engine := example(t, c)
+			engine := example(t, c, inputs)
 			inv := sampleInventoryData(false)
 			inv.Devices[1].Endpoints = []api.Endpoint{buttonEndpoint(test.endpoint)}
 			engine.applyInventory(inv)
@@ -87,16 +95,17 @@ func lightEndpoint(id uint16) api.Endpoint {
 	return api.Endpoint{ID: id, Capabilities: []string{"power.on", "power.off", "power.toggle", "brightness.set", "color.temperature", "color.hue_saturation"}}
 }
 func TestScrollWheelRoomBindings(t *testing.T) {
-	c := Config{ID: "wheel", Type: "bilresa-scroll-wheel-lights", Inputs: map[string]any{"targets": []any{endpoint("31", 1), endpoint("32", 2)}}}
+	c := Config{ID: "wheel", Type: "bilresa-scroll-wheel-lights"}
+	inputs := api.BindingInputs{"targets": {endpoint("31", 1), endpoint("32", 2)}}
 	remote := api.Device{NodeID: "30", Available: true}
 	for i, group := range []string{"colour", "temperature", "brightness"} {
 		for j, key := range []string{"up", "down", "button"} {
 			ep := 10 + i*3 + j
-			c.Inputs[group+"_"+key] = endpoint("30", ep)
+			inputs[group+"_"+key] = []api.EndpointBinding{endpoint("30", uint16(ep))}
 			remote.Endpoints = append(remote.Endpoints, buttonEndpoint(uint16(ep)))
 		}
 	}
-	engine := example(t, c)
+	engine := example(t, c, inputs)
 	if engine.RuleCount() != 12 {
 		t.Fatal(engine.RuleCount())
 	}
@@ -177,11 +186,11 @@ on(short_release(button), lambda event: [toggle(den)])
 
 func testRules(t *testing.T, source string) *Engine {
 	t.Helper()
-	inputs := map[string]any{"light": endpoint("Den Light", 1), "button": endpoint("2", 9), "up": endpoint("2", 7), "down": endpoint("2", 8)}
+	inputs := api.BindingInputs{"light": {endpoint("Den Light", 1)}, "button": {endpoint("2", 9)}, "up": {endpoint("2", 7)}, "down": {endpoint("2", 8)}}
 	if strings.Contains(source, "sensor") {
-		inputs["sensor"] = endpoint("3", 1)
+		inputs["sensor"] = []api.EndpointBinding{endpoint("3", 1)}
 	}
-	engine, err := instantiate(t.Context(), Config{Type: "test", Inputs: inputs}, []byte(source))
+	engine, err := instantiate(t.Context(), Config{Type: "test"}, inputs, []byte(source))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +244,7 @@ func TestRulesPreviewPresenceWheelAndButton(t *testing.T) {
 }
 
 func TestDenPresenceOnOffEdges(t *testing.T) {
-	engine := example(t, Config{ID: "presence", Type: "den-presence", Inputs: map[string]any{"sensor": endpoint("Den Presence Sensor", 1), "targets": []any{endpoint("1", 1)}}})
+	engine := example(t, Config{ID: "presence", Type: "den-presence"}, api.BindingInputs{"sensor": {endpoint("Den Presence Sensor", 1)}, "targets": {endpoint("1", 1)}})
 	if engine.RuleCount() != 2 {
 		t.Fatalf("registered %d rules, want 2", engine.RuleCount())
 	}
@@ -316,7 +325,7 @@ on(wheel_step(up,down),
 
 func TestRuleValidation(t *testing.T) {
 	for _, source := range []string{`device("Den Light")`, `on(1, lambda e: [])`, `x=1`, `input("no_such_input","switch")`} {
-		if _, err := instantiate(t.Context(), Config{Type: "test"}, []byte(source)); err == nil {
+		if _, err := instantiate(t.Context(), Config{Type: "test"}, nil, []byte(source)); err == nil {
 			t.Errorf("accepted %s", source)
 		}
 	}
@@ -329,8 +338,9 @@ func TestRuleValidation(t *testing.T) {
 
 func TestBindingIsolationAndRecovery(t *testing.T) {
 	c := buttonConfig()
-	c.Inputs["targets"] = []any{endpoint("Den Light", 1), endpoint("4", 1)}
-	e := example(t, c)
+	inputs := buttonInputs()
+	inputs["targets"] = []api.EndpointBinding{endpoint("Den Light", 1), endpoint("4", 1)}
+	e := example(t, c, inputs)
 	inv := sampleInventoryData(false)
 	e.applyInventory(inv)
 	check := func(status string, want string) {
@@ -379,7 +389,7 @@ func TestBindingIsolationAndRecovery(t *testing.T) {
 	feed(sampleEvent("node_added", "1", inv.Devices[0]))
 	check("active", "[1 4]")
 	inv.Devices = append(inv.Devices, other)
-	e = example(t, c)
+	e = example(t, c, inputs)
 	e.applyInventory(inv)
 	check("degraded", "[4]")
 	if !strings.Contains(e.bindings()[1].Error, "ambiguous") {
@@ -426,8 +436,9 @@ func TestCollectionCanDecideUsingBoundPowerState(t *testing.T) {
 	c := buttonConfig()
 	c.Type = "group"
 	c.Parameters = nil
-	c.Inputs["targets"] = []any{endpoint("Den Light", 1), endpoint("4", 1)}
-	engine, err := instantiate(t.Context(), c, []byte(`
+	inputs := buttonInputs()
+	inputs["targets"] = []api.EndpointBinding{endpoint("Den Light", 1), endpoint("4", 1)}
+	engine, err := instantiate(t.Context(), c, inputs, []byte(`
 button=input("button","switch")
 targets=inputs("targets","power.on","power.off")
 def group(event):

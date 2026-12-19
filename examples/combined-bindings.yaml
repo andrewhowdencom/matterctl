@@ -1,0 +1,6 @@
+den-combined:
+  sensor: [{device: "Den Presence Sensor", endpoint: 1}]
+  up: [{device: "Den Scroll Wheel", endpoint: 7}]
+  down: [{device: "Den Scroll Wheel", endpoint: 8}]
+  button: [{device: "Den Scroll Wheel", endpoint: 9}]
+  targets: [{device: "Den Light", endpoint: 1}]

@@ -11,7 +11,7 @@ import (
 	"github.com/andrewhowdencom/matterctl/internal/server"
 )
 
-func Serve(ctx context.Context, httpAddress, matterURL string, programs []automation.Program, historyPath string, logger *slog.Logger) error {
+func Serve(ctx context.Context, httpAddress, matterURL string, programs *automation.ProgramSet, historyPath string, logger *slog.Logger) error {
 	store, err := history.Open(historyPath)
 	historyErr := err
 	var recorder *history.Recorder

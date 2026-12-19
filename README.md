@@ -99,6 +99,7 @@ output: text
 | Service URL (CLI) | `--server.url` | `MATTERCTL_SERVER_URL` | `http://127.0.0.1:8081` |
 | Ordinary CLI request deadline | `--request.timeout` | `MATTERCTL_REQUEST_TIMEOUT` | `5s` |
 | CLI output | `--output` | `MATTERCTL_OUTPUT` | `text` |
+| Endpoint bindings | `--automation.bindings` | `MATTERCTL_AUTOMATION_BINDINGS` | `bindings.yaml` beside `history.db` |
 | Automation definitions | `--automation.directory` | `MATTERCTL_AUTOMATION_DIRECTORY` | `$XDG_CONFIG_HOME/matterctl/automations` |
 | History database (`serve`) | `--history.path` | `MATTERCTL_HISTORY_PATH` | `$XDG_STATE_HOME/matterctl/history.db` |
 
@@ -124,13 +125,14 @@ Quadlet generated from `deploy/matterctl.container` at
 restarts `matterctl.service`. Run it again after changes to rebuild and deploy.
 It mounts `config.yaml` (when present) and the `automations/` directory under
 `${XDG_CONFIG_HOME:-$HOME/.config}/matterctl/` read-only. For a new installation,
-`task automation:example` copies sample bindings and definitions. Adjust
-the device selectors before deploying. For an existing installation, follow
-the [migration guide](docs/how-to/preview-automations.md) before upgrading.
-Visit [Automations](http://localhost:8081/automations) to see triggers,
-target health and pause controls. Device details link to related instances.
+`task automation:example` copies unbound instances and definitions.
+For an existing installation, [move inline assignments to bindings.yaml](docs/how-to/preview-automations.md#migrate-saved-bindings)
+before upgrading. This file holds all endpoint assignments.
+Visit [Automations](http://localhost:8081/automations) to edit trigger and
+target bindings, check their health and pause individual automations.
+Device details link to related instances.
 It also creates and mounts `/var/lib/matterctl` as the only writable container
-directory for history and instance pauses. History is retained indefinitely
+directory for history, instance pauses and `bindings.yaml`. History is retained indefinitely
 and shown for the last seven days by default. See
 [activity and pause documentation](docs/how-to/inspect-activity.md) for backup.
 The Quadlet's `[Install]` section activates the service at boot; do not run
@@ -146,7 +148,8 @@ down; `server info` and `device list` report
 upstream failures and exit nonzero. Event streams report connection changes and
 receive a replacement inventory after reconnect. The local API has no authentication.
 Browser commissioning requires a live Matter Server connection. Anyone with
-access to this local HTTP service can use its commissioning API.
+access to this local HTTP service can commission devices and edit automation
+bindings. Restrict access to trusted clients.
 
 ```sh
 sudo systemctl status matterctl.service
