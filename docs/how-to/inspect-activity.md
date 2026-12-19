@@ -21,25 +21,31 @@ physical light. An absent sensor record is not proof that the sensor saw no
 one: a connection or recording gap may have hidden events. Arbitrary
 Starlark conditions are not explained beyond a rule planning no actions.
 
-The **Automations** section shows each loaded `.star` file, its rule count,
-revision, and active, paused, or failed status. **Pause file** stops future
-actions from every rule in that file. Inputs continue to be observed and
-recorded. An action already sent may still finish. **Resume file** waits for
-new triggers and does not replay events received while paused. Pause state
-survives a service restart.
+Open [Automations](http://localhost:8081/automations) to see the configured
+triggers and targets, including endpoints that have never fired. A degraded
+instance still has usable bindings. A failed instance cannot run. Check each
+binding for missing devices, unsupported capabilities or offline endpoints.
+The page refreshes every five seconds. Follow a device link to see its
+details or **History** to see events for that instance. Device details also
+link back to the automations that use the device.
+
+**Pause** stops future actions for one instance. Inputs continue to update
+and an action already sent may finish. **Resume** waits for new triggers.
+Pause state survives restart and display-name changes. It belongs to the
+instance ID, so avoid reusing IDs for different behaviours.
 
 The CLI uses the same service API:
 
 ```sh
 matterctl history list
 matterctl history list --device 1 --since 2026-11-09T00:00:00Z
-matterctl history list --automation den-presence.star --outcome failed
+matterctl history list --automation den-presence --outcome failed
 matterctl history list --before 1234 --output json
 matterctl history inspect 1234
 matterctl history follow
 matterctl automation list
-matterctl automation pause den-presence.star
-matterctl automation resume den-presence.star
+matterctl automation pause den-presence
+matterctl automation resume den-presence
 ```
 
 `history list` prints 50 entries per page by default and shows the cursor
@@ -57,8 +63,8 @@ grows.
 
 For a consistent host backup, stop `matterctl.service`, copy the whole
 `/var/lib/matterctl` directory, then start the service again. Restore that
-directory with ownership `65532:65532` before starting the service. Paused
-file state lives in the same database.
+directory with ownership `65532:65532` before starting the service. Instance
+pause state lives in the same database.
 
 ```sh
 sudo systemctl stop matterctl.service

@@ -16,10 +16,10 @@ the project and its more specific problems.
 See [browser requirements](WEB_REQUIREMENTS.md) for the first device-list screen.
 See [user documentation](docs/index.md) for connection checks and the API
 reference, and [architecture](ARCHITECTURE.md) for application boundaries.
-See [automation setup](docs/how-to/preview-automations.md) for Starlark rules,
+See [automation setup](docs/how-to/preview-automations.md) for configured instances,
 the BILRESA example, and the preview CLI.
 See [household activity](docs/how-to/inspect-activity.md) for durable history,
-automation status, and file-level pause in the browser and CLI.
+automation status, and per-instance pause in the browser and CLI.
 See [SkyConnect Thread setup](docs/how-to/setup-skyconnect-thread.md) for the
 host's OpenThread border router deployment and credential import.
 
@@ -59,13 +59,13 @@ from the LAN. Port 8080 is already used by another service on the target host.
 ./bin/matterctl device power off 1 --endpoint 1
 ./bin/matterctl device inspect "Couch lamp"
 ./bin/matterctl event watch --output json
-./bin/matterctl automation check examples/den.star
-./bin/matterctl automation watch examples/den.star
+./bin/matterctl automation check
+./bin/matterctl automation watch den-presence
 ./bin/matterctl history list
 ./bin/matterctl history follow
 ./bin/matterctl automation list
-./bin/matterctl automation pause den-presence.star
-./bin/matterctl automation resume den-presence.star
+./bin/matterctl automation pause den-presence
+./bin/matterctl automation resume den-presence
 ```
 
 ## Configuration
@@ -98,7 +98,7 @@ output: text
 | Service URL (CLI) | `--server.url` | `MATTERCTL_SERVER_URL` | `http://127.0.0.1:8081` |
 | Ordinary CLI request deadline | `--request.timeout` | `MATTERCTL_REQUEST_TIMEOUT` | `5s` |
 | CLI output | `--output` | `MATTERCTL_OUTPUT` | `text` |
-| Automation files | `--automation.directory` | `MATTERCTL_AUTOMATION_DIRECTORY` | `$XDG_CONFIG_HOME/matterctl/automations` |
+| Automation definitions | `--automation.directory` | `MATTERCTL_AUTOMATION_DIRECTORY` | `$XDG_CONFIG_HOME/matterctl/automations` |
 | History database (`serve`) | `--history.path` | `MATTERCTL_HISTORY_PATH` | `$XDG_STATE_HOME/matterctl/history.db` |
 
 For example, `matterctl serve --http.address 127.0.0.1:8081` restricts the
@@ -121,11 +121,15 @@ This validates the project and saved automations, builds
 Quadlet generated from `deploy/matterctl.container` at
 `/etc/containers/systemd/matterctl.container`, reloads systemd, and starts or
 restarts `matterctl.service`. Run it again after changes to rebuild and deploy.
-It mounts `${XDG_CONFIG_HOME:-$HOME/.config}/matterctl/automations` read-only
-for service startup. Use `task automation:example` to save the BILRESA scroll
-wheel example, initially bound to Den Light, before installation.
+It mounts `config.yaml` (when present) and the `automations/` directory under
+`${XDG_CONFIG_HOME:-$HOME/.config}/matterctl/` read-only. For a new installation,
+`task automation:example` copies sample bindings and definitions. Adjust
+the device selectors before deploying. For an existing installation, follow
+the [migration guide](docs/how-to/preview-automations.md) before upgrading.
+Visit [Automations](http://localhost:8081/automations) to see triggers,
+target health and pause controls. Device details link to related instances.
 It also creates and mounts `/var/lib/matterctl` as the only writable container
-directory for history and paused-file state. History is retained indefinitely
+directory for history and instance pauses. History is retained indefinitely
 and shown for the last seven days by default. See
 [activity and pause documentation](docs/how-to/inspect-activity.md) for backup.
 The Quadlet's `[Install]` section activates the service at boot; do not run

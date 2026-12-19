@@ -16,7 +16,7 @@ follow newly stored records.
 | --- | --- |
 | `since`, `until` | RFC3339 bounds; `since` defaults to seven days ago |
 | `device` | Matter node ID, including related trigger/target runs |
-| `file` | Exact automation file name |
+| `file` | Stable automation ID, or filename for older entries |
 | `kind`, `outcome` | Exact history kind or result |
 | `run` | Exact causal automation run ID |
 | `before`, `after` | Exclusive history ID cursor; cannot be combined |
@@ -31,7 +31,7 @@ or HTTP request bodies in history.
 
 Kinds include `device.baseline`, `device.state`, `device.switch`,
 `device.availability`, `device.removed`, `manual.power`,
-`manual.light`, `automation.file`, `automation.rule`,
+`manual.light`, `automation.status`, `automation.rule`,
 `automation.action`, `automation.error`, `automation.pause`,
 `automation.stream_gap`, `connection`, and `observation.gap`.
 `recording.state` is `healthy` or `degraded`; degraded responses
@@ -40,19 +40,25 @@ events Matter Server may have dropped before matterctl observed them.
 
 ## Automations
 
-`GET /api/v1/automations` returns an array of `{name, revision, rules,
-status, paused, error}` objects. `status` is `active`, `paused`, or
-`failed`. A malformed file is reported as failed while healthy files can
-continue running. If the pause database is unavailable at startup, the
-list reports a global failure and no automation executes.
+`GET /api/v1/automations` returns an array of instances with `id`, `name`,
+`type`, `revision`, `rules`, `status`, `paused`, `bindings` and optional
+`error`. The revision covers the definition and its configuration. Bindings
+identify a role, configured device selector, endpoint, required capabilities,
+source flag, resolved node ID and label where known, and any current error.
+The history field and filter named `file` carry the instance ID for new runs.
 
-`PUT /api/v1/automations/{file}/pause` accepts exactly one JSON object:
+Statuses are `active`, `degraded` (some bindings unavailable), `failed`
+(load error, no usable source or no usable target) and `paused`. A global
+pause-store failure disables all instances and appears as an error without
+an ID. A single unavailable binding is reassessed on inventory updates.
+
+`PUT /api/v1/automations/{id}/pause` accepts exactly one JSON object.
 
 ```json
 {"paused": true}
 ```
 
-`false` resumes the whole file. The response is the updated file object.
-Unknown files return 404. The operation is idempotent and acknowledges a
-change only after pause state is durably saved. Browser requests from another
-Origin are rejected; LAN clients without an Origin header can use the API.
+`false` resumes the instance. The response is the updated instance object.
+Unknown IDs return 404. The operation is idempotent and acknowledges a
+change only after pause state is durably saved. Cross-origin browser
+requests are rejected. LAN clients without an Origin header can use the API.

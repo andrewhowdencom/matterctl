@@ -60,19 +60,17 @@ tasks:
       - sudo podman build --tag localhost/matterctl:latest --file Containerfile .
 
   automation:example:
-    desc: Copy the BILRESA scroll wheel example into the XDG automation directory
+    desc: Install the example configuration and definitions in an empty XDG setup
     cmds:
       - |
-        automation_dir="${XDG_CONFIG_HOME:-$HOME/.config}/matterctl/automations"
-        if test -e "$automation_dir/bilresa-scroll-wheel-lights.star"; then
-          echo "Example already exists: $automation_dir/bilresa-scroll-wheel-lights.star" >&2
+        root="${XDG_CONFIG_HOME:-$HOME/.config}/matterctl"
+        if test -e "$root/config.yaml" || test -e "$root/automations"; then
+          echo "Existing configuration. Merge examples/config.yaml manually." >&2
           exit 1
         fi
-        if test -e "$automation_dir/bilresa-den.star"; then
-          echo "Older scroll wheel example exists: $automation_dir/bilresa-den.star; migrate it first to avoid duplicate controls" >&2
-          exit 1
-        fi
-        install -D -m 0644 examples/bilresa-scroll-wheel-lights.star "$automation_dir/bilresa-scroll-wheel-lights.star"
+        install -d -m 0755 "$root/automations"
+        install -m 0644 examples/*.star "$root/automations/"
+        install -m 0644 examples/config.yaml "$root/config.yaml"
 
   install:
     desc: Validate, mount automations and history, install the Quadlet, and restart matterctl
@@ -88,15 +86,28 @@ tasks:
           *:*) echo "automation directory cannot contain a colon" >&2; exit 1 ;;
         esac
         install -d -m 0755 "$automation_dir"
-        ./bin/matterctl automation check --automation.directory "$automation_dir"
+        config="$(dirname "$automation_dir")/config.yaml"
+        if test -f "$config"; then
+          ./bin/matterctl --config "$config" automation check
+        elif test -n "$(find "$automation_dir" -maxdepth 1 -name '*.star' -print -quit)"; then
+          echo "Migrate saved Starlark rules to config.yaml before deploying." >&2
+          exit 1
+        fi
       - task: container:build
       - sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/matterctl
       - |
         automation_dir="${XDG_CONFIG_HOME:-$HOME/.config}/matterctl/automations"
         generated="$(mktemp)"
         trap 'rm -f "$generated"' EXIT
-        awk -v source="$automation_dir" '
-          /^\[Container\]$/ { print; print "Volume=" source ":/config/matterctl/automations:ro"; next }
+        config="$(dirname "$automation_dir")/config.yaml"
+        if ! test -f "$config"; then config=""; fi
+        awk -v source="$automation_dir" -v config="$config" '
+          /^\[Container\]$/ {
+            print
+            print "Volume=" source ":/config/matterctl/automations:ro"
+            if (config != "") print "Volume=" config ":/config/matterctl/config.yaml:ro"
+            next
+          }
           { print }
         ' deploy/matterctl.container > "$generated"
         sudo install -D -m 0644 "$generated" /etc/containers/systemd/matterctl.container

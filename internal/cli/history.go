@@ -55,7 +55,7 @@ func historyCommand(config *viper.Viper) *cobra.Command {
 	list.Flags().StringVar(&since, "since", "", "Start time in RFC3339 (default: seven days ago)")
 	list.Flags().StringVar(&until, "until", "", "End time in RFC3339")
 	list.Flags().StringVar(&device, "device", "", "Filter by Matter node ID")
-	list.Flags().StringVar(&file, "automation", "", "Filter by automation file name")
+	list.Flags().StringVar(&file, "automation", "", "Filter by automation instance ID")
 	list.Flags().StringVar(&kind, "kind", "", "Filter by history kind")
 	list.Flags().StringVar(&outcome, "outcome", "", "Filter by outcome")
 	list.Flags().StringVar(&runID, "run", "", "Show every record in a causal automation run")

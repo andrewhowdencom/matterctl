@@ -18,10 +18,6 @@ func (c *Client) Power(ctx context.Context, request api.PowerRequest) (api.Power
 	if err := ctx.Err(); err != nil {
 		return api.PowerResult{}, err
 	}
-	if !c.controlling.CompareAndSwap(false, true) {
-		return api.PowerResult{}, api.ErrBusy
-	}
-	defer c.controlling.Store(false)
 	ctx, cancel := context.WithTimeout(ctx, request.Timeout())
 	defer cancel()
 
@@ -57,6 +53,11 @@ func (c *Client) Power(ctx context.Context, request api.PowerRequest) (api.Power
 		return api.PowerResult{}, errors.Join(api.ErrAmbiguous, fmt.Errorf("compatible endpoints %v; specify --endpoint", matches))
 	}
 	endpoint := matches[0]
+	release, err := c.beginControl(id, endpoint)
+	if err != nil {
+		return api.PowerResult{}, err
+	}
+	defer release()
 	number := json.Number(id)
 	path := fmt.Sprintf("%d/%d/%d", endpoint, clusterOnOff, attributeOnOff)
 	readArgs := struct {

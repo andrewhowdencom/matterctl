@@ -5,111 +5,89 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/andrewhowdencom/matterctl/internal/api"
 )
 
-type automationSource struct{ events <-chan api.Event }
+type automationExecutor func(context.Context, Action) error
+
+func (f automationExecutor) Execute(ctx context.Context, a Action) error { return f(ctx, a) }
+
+type automationSource struct {
+	api.DeviceSource
+	events chan api.Event
+}
 
 func (s automationSource) Watch(context.Context, string) (<-chan api.Event, error) {
 	return s.events, nil
 }
 
-func TestRunContinuesRoomAfterOneLightFails(t *testing.T) {
-	source, err := os.ReadFile("../../examples/bilresa-scroll-wheel-lights.star")
+func TestIndependentTargetsAndOrderedExecution(t *testing.T) {
+	c := Config{ID: "hold", Type: "bilresa-two-button-lights", Inputs: map[string]any{"button": endpoint("2", 9), "targets": []any{endpoint("1", 1), endpoint("4", 1)}}, Parameters: map[string]any{"brightness": 100, "kelvin": 4000}}
+	programs, err := LoadPrograms(t.Context(), "../../examples", []Config{c})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source = append(source, []byte("\nbind_room(\"30\", [(\"31\", 1), (\"32\", 1)])\n")...)
-	engine, err := Load(t.Context(), "rooms.star", source)
+	manager, err := NewManager(t.Context(), programs, &pauseMemory{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	switchEndpoints := []api.Endpoint{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5}, {ID: 6}, {ID: 7}, {ID: 8}, {ID: 9}}
-	inventory := api.Inventory{Ready: true, Devices: []api.Device{
-		{NodeID: "2", Label: "Den Scroll Wheel", Endpoints: switchEndpoints},
-		{NodeID: "1", Label: "Den Light", Endpoints: []api.Endpoint{{ID: 1}}},
-		{NodeID: "30", Endpoints: switchEndpoints},
-		{NodeID: "31", Endpoints: []api.Endpoint{{ID: 1}}},
-		{NodeID: "32", Endpoints: []api.Endpoint{{ID: 1}}},
-	}}
-	stream := make(chan api.Event, 2)
-	stream <- sampleEvent("inventory", "", inventory)
-	stream <- sampleEvent("node_event", "30", struct {
-		EndpointID uint16 `json:"endpoint_id"`
-		ClusterID  uint32 `json:"cluster_id"`
-		EventID    uint32 `json:"event_id"`
-	}{7, 59, 3})
-	close(stream)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var targets []api.NodeID
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		Run(ctx, automationSource{stream}, automationExecutor(func(_ context.Context, action Action) error {
-			targets = append(targets, action.NodeID)
-			if len(targets) == 2 {
-				cancel()
-			}
-			if action.NodeID == "31" {
-				return errors.New("light unavailable")
-			}
-			return nil
-		}), []Program{{Filename: "rooms.star", Engine: engine}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("automation runner did not continue to the second light")
-	}
-	if len(targets) != 2 || targets[0] != "31" || targets[1] != "32" {
-		t.Fatalf("targets = %v", targets)
-	}
-}
-func (s automationSource) Inventory(context.Context) (api.Inventory, error) {
-	return api.Inventory{}, nil
-}
-func (s automationSource) Inspect(context.Context, string) (api.Device, error) {
-	return api.Device{}, nil
-}
-
-type automationExecutor func(context.Context, Action) error
-
-func (f automationExecutor) Execute(ctx context.Context, action Action) error { return f(ctx, action) }
-
-func TestRunExecutesOrderedActionsOnlyAfterPresenceEdge(t *testing.T) {
-	engine, err := Load(t.Context(), "rules.star", []byte(exampleRules))
-	if err != nil {
-		t.Fatal(err)
-	}
+	inv := sampleInventoryData(false)
+	inv.Devices = append(inv.Devices, api.Device{NodeID: "4", Available: true, Endpoints: []api.Endpoint{lightEndpoint(1)}})
 	stream := make(chan api.Event, 3)
-	stream <- sampleInventory(false)
-	stream <- occupancyUpdate(true)
-	close(stream)
-	ctx, cancel := context.WithCancel(t.Context())
+	stream <- sampleEvent("inventory", "", inv)
+	stream <- switchEvent(9, 2, nil)
+	stream <- switchEvent(9, 2, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	var kinds []string
+	slow := make(chan struct{}, 2)
+	fast := make(chan string, 6)
+	release := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Run(ctx, automationSource{stream}, automationExecutor(func(_ context.Context, action Action) error {
-			kinds = append(kinds, action.Kind)
-			if len(kinds) == 3 {
-				cancel()
+		manager.Run(ctx, automationSource{events: stream}, automationExecutor(func(ctx context.Context, a Action) error {
+			if a.NodeID == "1" {
+				slow <- struct{}{}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return errors.New("unresponsive")
 			}
+			fast <- a.Kind
 			return nil
-		}), []Program{{Filename: "rules.star", Engine: engine}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		}))
 	}()
 	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("automation runner did not execute the presence plan")
+	case <-slow:
+	case <-ctx.Done():
+		t.Fatal("missing slow target")
 	}
-	if len(kinds) != 3 || kinds[0] != "power" || kinds[1] != "brightness" || kinds[2] != "colour_temperature" {
-		t.Fatalf("wrong action order: %v", kinds)
+	for range 2 {
+		for _, want := range []string{"power", "brightness", "colour_temperature"} {
+			select {
+			case got := <-fast:
+				if got != want {
+					t.Fatalf("got %s want %s", got, want)
+				}
+			case <-ctx.Done():
+				t.Fatal("healthy target blocked")
+			}
+		}
 	}
+	if len(slow) != 0 {
+		t.Fatal("same target ran concurrently")
+	}
+	close(release)
+	select {
+	case <-slow:
+	case <-ctx.Done():
+		t.Fatal("second press did not execute after failure")
+	}
+	cancel()
+	close(stream)
+	<-done
 }

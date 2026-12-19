@@ -42,10 +42,11 @@ func (c *Client) executeLighting(ctx context.Context, action automation.Action) 
 	if (!ok && action.Kind != "warmest_colour_temperature") || action.NodeID == "" || action.Endpoint == 0 {
 		return errors.New("invalid automation lighting action")
 	}
-	if !c.controlling.CompareAndSwap(false, true) {
-		return api.ErrBusy
+	release, err := c.beginControl(action.NodeID, action.Endpoint)
+	if err != nil {
+		return err
 	}
-	defer c.controlling.Store(false)
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, automationActionTimeout)
 	defer cancel()
 	c.mu.Lock()

@@ -101,7 +101,8 @@ func (r *Recorder) Run(ctx context.Context) {
 				}
 			}
 		case item := <-r.input:
-			r.process(ctx, item)
+			// A queued entry may win the select concurrently with shutdown.
+			r.process(context.WithoutCancel(ctx), item)
 		}
 	}
 }

@@ -120,6 +120,8 @@ func (s *Store) Append(ctx context.Context, entry api.HistoryEntry) (api.History
 	if err != nil {
 		return entry, err
 	}
+	// A rule and its per-target workers share the same immutable node list.
+	entry.RelatedNodes = slices.Clone(entry.RelatedNodes)
 	if entry.NodeID != "" && !slices.Contains(entry.RelatedNodes, entry.NodeID) {
 		entry.RelatedNodes = append(entry.RelatedNodes, entry.NodeID)
 	}
@@ -267,12 +269,8 @@ func (s *Store) related(ctx context.Context, id int64) ([]api.NodeID, error) {
 	return ids, rows.Err()
 }
 
-func validFile(name string) bool {
-	return name != "" && filepath.Base(name) == name && !strings.ContainsAny(name, "/\\\x00") && strings.HasSuffix(name, ".star")
-}
-
 func (s *Store) SetPaused(ctx context.Context, file string, paused bool) error {
-	if !validFile(file) {
+	if !api.ValidAutomationID(file) {
 		return api.ErrInvalidRequest
 	}
 	value := 0

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ee">
+  <title>Automations · matterctl</title>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/history.css">
+  <script type="module" src="/automations.mjs"></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="matterctl home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <span>matterctl</span>
+      </a>
+      <nav aria-label="Main navigation"><a href="/">Devices</a> <a href="/automations" aria-current="page">Automations</a> <a href="/history">History</a></nav>
+    </header>
+    <main>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">Configured relationships</p>
+          <h1>Automations<span class="title-dot">.</span></h1>
+          <p class="intro-copy">Bindings come from config.yaml. Resume waits for a new trigger.</p>
+        </div>
+      </section>
+      <section class="inventory" aria-labelledby="list-title">
+        <div class="section-heading">
+          <h2 id="list-title">All automations</h2>
+          <span id="counts" role="status">Loading…</span>
+        </div>
+        <p id="automations-error" class="notice" role="alert" hidden></p>
+        <div id="instances"></div>
+      </section>
+    </main>
+    <footer class="site-footer"><span>matterctl</span><span>Reported Matter state · Local network</span></footer>
+  </div>
+</body>
+</html>

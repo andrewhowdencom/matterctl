@@ -1,7 +1,5 @@
-# Turn Den Light on when the FP300 detects presence and off when it clears.
-# The sensor's own occupancy hold time determines when the off event arrives.
-den = device("Den Light", endpoint=1)
-presence = device("Den Presence Sensor")
-
-on(occupied(presence, endpoint=1), lambda event: [power(den, "on")])
-on(unoccupied(presence, endpoint=1), lambda event: [power(den, "off")])
+# Occupancy transitions only. The first reading establishes a baseline.
+sensor = input("sensor", "occupancy")
+targets = inputs("targets", "power.on", "power.off")
+on(occupied(sensor), lambda event: [power(t, "on") for t in targets])
+on(unoccupied(sensor), lambda event: [power(t, "off") for t in targets])

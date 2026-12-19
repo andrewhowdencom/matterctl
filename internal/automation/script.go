@@ -3,7 +3,7 @@ package automation
 import (
 	"context"
 	"fmt"
-	"strings"
+	"slices"
 
 	"github.com/andrewhowdencom/matterctl/internal/api"
 	"go.starlark.net/starlark"
@@ -12,29 +12,31 @@ import (
 
 type rule struct {
 	trigger *trigger
-	handler starlark.Callable
+	handler func(context.Context, Signal) ([]*actionValue, error)
 }
 
-// Engine evaluates a Starlark rule file and previews its action plans.
+// Engine owns the subscriptions and endpoint references of one instance.
 type Engine struct {
-	rules       []rule
-	references  []*deviceRef
-	registering bool
-	ready       bool
-	devices     map[api.NodeID]api.Device
-	occupancy   map[occupancyKey]bool
+	config                 Config
+	usedInputs, usedParams map[string]bool
+	rules                  []rule
+	references             []*deviceRef
+	registering            bool
+	ready                  bool
+	devices                map[api.NodeID]api.Device
+	occupancy              map[occupancyKey]bool
 }
 
 func (e *Engine) RuleCount() int { return len(e.rules) }
 
-// Load executes registration calls. A failed file cannot leave active rules.
-func Load(ctx context.Context, filename string, source []byte) (*Engine, error) {
+func (e *Engine) loadScript(ctx context.Context, filename string, source []byte) error {
 	if len(source) == 0 || len(source) > 1<<20 {
-		return nil, fmt.Errorf("rule file must contain 1 byte to 1 MiB")
+		return fmt.Errorf("definition must contain 1 byte to 1 MiB")
 	}
-	e := &Engine{devices: make(map[api.NodeID]api.Device), occupancy: make(map[occupancyKey]bool), registering: true}
 	predeclared := starlark.StringDict{
-		"device":                     starlark.NewBuiltin("device", e.device),
+		"input":                      starlark.NewBuiltin("input", e.bind),
+		"inputs":                     starlark.NewBuiltin("inputs", e.bind),
+		"parameter":                  starlark.NewBuiltin("parameter", e.param),
 		"occupied":                   starlark.NewBuiltin("occupied", triggerBuiltin("occupancy.enter")),
 		"unoccupied":                 starlark.NewBuiltin("unoccupied", triggerBuiltin("occupancy.exit")),
 		"short_press":                starlark.NewBuiltin("short_press", triggerBuiltin("button.short_press")),
@@ -59,59 +61,95 @@ func Load(ctx context.Context, filename string, source []byte) (*Engine, error) 
 	stop := context.AfterFunc(ctx, func() { thread.Cancel("registration canceled") })
 	defer stop()
 	if _, err := starlark.ExecFileOptions(&syntax.FileOptions{}, thread, filename, source, predeclared); err != nil {
-		return nil, fmt.Errorf("load automation rules: %w", err)
+		return fmt.Errorf("load automation rules: %w", err)
 	}
-	e.registering = false
-	if len(e.rules) == 0 {
-		return nil, fmt.Errorf("rule file did not register any handlers")
-	}
-	return e, nil
+	return nil
 }
 
-func (e *Engine) device(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (e *Engine) bind(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	if !e.registering {
-		return nil, fmt.Errorf("device() is only available while loading rules")
+		return nil, fmt.Errorf("inputs must be declared at load time")
 	}
-	var selector string
-	var endpoint int
-	if err := starlark.UnpackArgs(fn.Name(), args, kwargs, "selector", &selector, "endpoint?", &endpoint); err != nil {
+	if len(kwargs) != 0 || len(args) < 2 {
+		return nil, fmt.Errorf("%s requires a name and at least one capability", fn.Name())
+	}
+	var fields []string
+	for _, arg := range args {
+		value, ok := starlark.AsString(arg)
+		if !ok {
+			return nil, fmt.Errorf("%s expects strings", fn.Name())
+		}
+		fields = append(fields, value)
+	}
+	refs, err := e.input(fields[0], fn.Name() == "inputs", fields[1:]...)
+	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(selector) != selector || selector == "" || endpoint < 0 || endpoint > 65535 {
-		return nil, fmt.Errorf("device requires a nonempty exact label or node ID and an optional endpoint from 1 to 65535")
+	if fn.Name() == "input" {
+		return refs[0], nil
 	}
-	ref := &deviceRef{selector: selector, endpoint: uint16(endpoint)}
-	e.references = append(e.references, ref)
-	return ref, nil
+	result := make(starlark.Tuple, len(refs))
+	for i, r := range refs {
+		result[i] = r
+	}
+	return result, nil
+}
+
+func (e *Engine) param(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if !e.registering {
+		return nil, fmt.Errorf("parameters must be declared at load time")
+	}
+	var name string
+	if err := starlark.UnpackArgs(fn.Name(), args, kwargs, "name", &name); err != nil {
+		return nil, err
+	}
+	v, err := e.parameter(name)
+	if err != nil {
+		return nil, err
+	}
+	switch x := v.(type) {
+	case string:
+		return starlark.String(x), nil
+	case int:
+		return starlark.MakeInt(x), nil
+	case bool:
+		return starlark.Bool(x), nil
+	case float64:
+		return starlark.Float(x), nil
+	}
+	return nil, fmt.Errorf("parameter %q must be a scalar", name)
 }
 
 func triggerBuiltin(kind string) func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
 	return func(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-		if len(args) != 1 {
-			return nil, fmt.Errorf("%s requires a device", fn.Name())
-		}
-		ref, ok := args[0].(*deviceRef)
-		if !ok {
-			return nil, fmt.Errorf("%s requires a device() value", fn.Name())
-		}
-		var endpoint, up, down int
+		t := &trigger{kind: kind}
 		if kind == "wheel.turn" || kind == "wheel.step" {
-			if err := starlark.UnpackArgs(fn.Name(), nil, kwargs, "up", &up, "down", &down); err != nil {
+			if err := starlark.UnpackArgs(fn.Name(), args, kwargs, "up", &t.device, "down", &t.down); err != nil {
 				return nil, err
 			}
-			if up < 1 || up > 65535 || down < 1 || down > 65535 || up == down {
-				return nil, fmt.Errorf("wheel requires two distinct endpoint IDs")
+			if t.down == t.device || !slices.Contains(t.down.capabilities, "switch") {
+				return nil, fmt.Errorf("wheel needs two switch inputs")
 			}
-			return &trigger{kind: kind, device: ref, up: uint16(up), down: uint16(down)}, nil
-		}
-		if err := starlark.UnpackArgs(fn.Name(), nil, kwargs, "endpoint", &endpoint); err != nil {
+		} else if err := starlark.UnpackArgs(fn.Name(), args, kwargs, "device", &t.device); err != nil {
 			return nil, err
 		}
-		if endpoint < 1 || endpoint > 65535 {
-			return nil, fmt.Errorf("%s requires an endpoint from 1 to 65535", fn.Name())
+		want := "switch"
+		if kind == "occupancy.enter" || kind == "occupancy.exit" {
+			want = "occupancy"
 		}
-		return &trigger{kind: kind, device: ref, endpoint: uint16(endpoint)}, nil
+		if !slices.Contains(t.device.capabilities, want) {
+			return nil, fmt.Errorf("%s requires %s input", fn.Name(), want)
+		}
+		return t, nil
 	}
+}
+
+func (e *Engine) subscribe(t *trigger, handler func(context.Context, Signal) ([]*actionValue, error)) {
+	t.device.source = true
+	if t.down != nil {
+		t.down.source = true
+	}
+	e.rules = append(e.rules, rule{trigger: t, handler: handler})
 }
 
 func (e *Engine) on(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -132,7 +170,7 @@ func (e *Engine) on(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tupl
 	if len(e.rules) >= 256 {
 		return nil, fmt.Errorf("too many rules")
 	}
-	e.rules = append(e.rules, rule{trigger: trigger, handler: handler})
+	e.subscribe(trigger, func(ctx context.Context, signal Signal) ([]*actionValue, error) { return plan(ctx, handler, signal) })
 	return starlark.None, nil
 }
 
@@ -150,7 +188,7 @@ func actionBuiltin(kind string) func(*starlark.Thread, *starlark.Builtin, starla
 		}
 		ref, ok := args[0].(*deviceRef)
 		if !ok || ref.endpoint == 0 {
-			return nil, fmt.Errorf("%s requires device() with an endpoint", fn.Name())
+			return nil, fmt.Errorf("%s requires a bound endpoint", fn.Name())
 		}
 		if kind == "toggle" || kind == "warmest_colour_temperature" {
 			return &actionValue{kind: kind, device: ref}, nil

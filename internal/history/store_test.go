@@ -26,13 +26,13 @@ func TestHistoryPersistsAndFiltersRelatedDevices(t *testing.T) {
 	}
 	second, err := store.Append(ctx, api.HistoryEntry{
 		ObservedAt: now, Kind: "automation.action", Summary: "Den Light off",
-		NodeID: "1", RelatedNodes: []api.NodeID{"1", "2"}, File: "den.star",
+		NodeID: "1", RelatedNodes: []api.NodeID{"1", "2"}, File: "den-presence",
 		Outcome: "confirmed", RunID: "run-1",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetPaused(ctx, "den.star", true); err != nil {
+	if err := store.SetPaused(ctx, "den-presence", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -44,7 +44,7 @@ func TestHistoryPersistsAndFiltersRelatedDevices(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	paused, err := store.PausedFiles(ctx)
-	if err != nil || !paused["den.star"] {
+	if err != nil || !paused["den-presence"] {
 		t.Fatalf("pause did not survive restart: %v, %v", paused, err)
 	}
 	page, err := store.Query(ctx, api.HistoryQuery{Device: "1", Since: now.Add(-time.Hour), Limit: 1})

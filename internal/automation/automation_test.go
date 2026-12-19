@@ -2,7 +2,7 @@ package automation
 
 import (
 	"encoding/json"
-	"os"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,29 +10,25 @@ import (
 	"github.com/andrewhowdencom/matterctl/internal/api"
 )
 
-func TestTwoButtonBilresaRoomBindings(t *testing.T) {
-	source, err := os.ReadFile("../../examples/bilresa-two-button-lights.star")
+func endpoint(device string, id int) any { return map[string]any{"device": device, "endpoint": id} }
+
+func buttonConfig() Config {
+	return Config{ID: "test", Type: "button-power", Inputs: map[string]any{"button": endpoint("2", 9), "targets": []any{endpoint("Den Light", 1)}}, Parameters: map[string]any{"power": "on"}}
+}
+
+func example(t *testing.T, c Config) *Engine {
+	t.Helper()
+	programs, err := LoadPrograms(t.Context(), "../../examples", []Config{c})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source = append(source, []byte("\nbind_room(\"11\", 3, 4, [(\"21\", 1), (\"22\", 2)])\n")...)
-	engine, err := Load(t.Context(), "rooms.star", source)
-	if err != nil {
-		t.Fatal(err)
+	if programs[0].Info.Error != "" {
+		t.Fatal(programs[0].Info.Error)
 	}
-	if engine.RuleCount() != 12 {
-		t.Fatalf("registered %d rules, want 12", engine.RuleCount())
-	}
-	inventory := api.Inventory{Ready: true, Devices: []api.Device{
-		{NodeID: "10", Label: "ROOM_1_BILRESA", Endpoints: []api.Endpoint{{ID: 1}, {ID: 2}}},
-		{NodeID: "20", Label: "ROOM_1_LIGHT", Endpoints: []api.Endpoint{{ID: 1}}},
-		{NodeID: "11", Endpoints: []api.Endpoint{{ID: 3}, {ID: 4}}},
-		{NodeID: "21", Endpoints: []api.Endpoint{{ID: 1}}},
-		{NodeID: "22", Endpoints: []api.Endpoint{{ID: 2}}},
-	}}
-	if _, err := engine.Feed(t.Context(), sampleEvent("inventory", "", inventory)); err != nil {
-		t.Fatal(err)
-	}
+	return programs[0].Engine
+}
+
+func TestTwoButtonRoomBindings(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		node     api.NodeID
@@ -42,12 +38,28 @@ func TestTwoButtonBilresaRoomBindings(t *testing.T) {
 		kinds    []string
 		values   []any
 	}{
-		{"on click", "10", 1, 3, "20", []string{"power"}, []any{"on"}},
-		{"off click", "10", 2, 3, "20", []string{"power"}, []any{"off"}},
-		{"on hold", "10", 1, 2, "20", []string{"power", "brightness", "colour_temperature"}, []any{"on", int64(100), int64(4000)}},
-		{"off hold", "10", 2, 2, "20", []string{"power", "brightness", "warmest_colour_temperature"}, []any{"on", int64(1), nil}},
+		{"on click", "2", 1, 3, "1", []string{"power"}, []any{"on"}},
+		{"off click", "2", 2, 3, "1", []string{"power"}, []any{"off"}},
+		{"on hold", "2", 1, 2, "1", []string{"power", "brightness", "colour_temperature"}, []any{"on", int64(100), int64(4000)}},
+		{"off hold", "2", 2, 2, "1", []string{"power", "brightness", "warmest_colour_temperature"}, []any{"on", int64(1), nil}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			c := buttonConfig()
+			c.Inputs["button"] = endpoint("2", int(test.endpoint))
+			if test.eventID == 2 {
+				c.Type = "bilresa-two-button-lights"
+				temperature := any("warmest")
+				if test.endpoint == 1 {
+					temperature = 4000
+				}
+				c.Parameters = map[string]any{"brightness": int(test.values[1].(int64)), "kelvin": temperature}
+			} else {
+				c.Parameters["power"] = test.values[0]
+			}
+			engine := example(t, c)
+			inv := sampleInventoryData(false)
+			inv.Devices[1].Endpoints = []api.Endpoint{buttonEndpoint(test.endpoint)}
+			engine.applyInventory(inv)
 			event := sampleEvent("node_event", test.node, struct {
 				EndpointID uint16 `json:"endpoint_id"`
 				ClusterID  uint32 `json:"cluster_id"`
@@ -67,43 +79,28 @@ func TestTwoButtonBilresaRoomBindings(t *testing.T) {
 			}
 		})
 	}
-	event := sampleEvent("node_event", "11", struct {
-		EndpointID uint16 `json:"endpoint_id"`
-		ClusterID  uint32 `json:"cluster_id"`
-		EventID    uint32 `json:"event_id"`
-	}{3, 59, 3})
-	firings, err := engine.Feed(t.Context(), event)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(firings) != 2 || firings[0].Actions[0].NodeID != "21" || firings[1].Actions[0].NodeID != "22" || firings[1].Actions[0].Kind != "power" || firings[1].Actions[0].Value != "on" {
-		t.Fatalf("room actions = %+v", firings)
-	}
 }
-
-func TestScrollWheelBilresaRoomBindings(t *testing.T) {
-	source, err := os.ReadFile("../../examples/bilresa-scroll-wheel-lights.star")
-	if err != nil {
-		t.Fatal(err)
+func buttonEndpoint(id uint16) api.Endpoint {
+	return api.Endpoint{ID: id, ServerClusters: []api.Cluster{{ID: 59}}}
+}
+func lightEndpoint(id uint16) api.Endpoint {
+	return api.Endpoint{ID: id, Capabilities: []string{"power.on", "power.off", "power.toggle", "brightness.set", "color.temperature", "color.hue_saturation"}}
+}
+func TestScrollWheelRoomBindings(t *testing.T) {
+	c := Config{ID: "wheel", Type: "bilresa-scroll-wheel-lights", Inputs: map[string]any{"targets": []any{endpoint("31", 1), endpoint("32", 2)}}}
+	remote := api.Device{NodeID: "30", Available: true}
+	for i, group := range []string{"colour", "temperature", "brightness"} {
+		for j, key := range []string{"up", "down", "button"} {
+			ep := 10 + i*3 + j
+			c.Inputs[group+"_"+key] = endpoint("30", ep)
+			remote.Endpoints = append(remote.Endpoints, buttonEndpoint(uint16(ep)))
+		}
 	}
-	source = append(source, []byte("\nbind_room(\"30\", [(\"31\", 1), (\"32\", 2)], colour=(10, 11, 12), temperature=(13, 14, 15), brightness=(16, 17, 18))\n")...)
-	engine, err := Load(t.Context(), "rooms.star", source)
-	if err != nil {
-		t.Fatal(err)
+	engine := example(t, c)
+	if engine.RuleCount() != 12 {
+		t.Fatal(engine.RuleCount())
 	}
-	if engine.RuleCount() != 36 {
-		t.Fatalf("registered %d rules, want 36", engine.RuleCount())
-	}
-	inventory := api.Inventory{Ready: true, Devices: []api.Device{
-		{NodeID: "2", Label: "Den Scroll Wheel", Endpoints: []api.Endpoint{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5}, {ID: 6}, {ID: 7}, {ID: 8}, {ID: 9}}},
-		{NodeID: "1", Label: "Den Light", Endpoints: []api.Endpoint{{ID: 1}}},
-		{NodeID: "30", Endpoints: []api.Endpoint{{ID: 10}, {ID: 11}, {ID: 12}, {ID: 13}, {ID: 14}, {ID: 15}, {ID: 16}, {ID: 17}, {ID: 18}}},
-		{NodeID: "31", Endpoints: []api.Endpoint{{ID: 1}}},
-		{NodeID: "32", Endpoints: []api.Endpoint{{ID: 2}}},
-	}}
-	if _, err := engine.Feed(t.Context(), sampleEvent("inventory", "", inventory)); err != nil {
-		t.Fatal(err)
-	}
+	engine.applyInventory(api.Inventory{Ready: true, Devices: []api.Device{remote, {NodeID: "31", Available: true, Endpoints: []api.Endpoint{lightEndpoint(1)}}, {NodeID: "32", Available: true, Endpoints: []api.Endpoint{lightEndpoint(2)}}}})
 	for _, test := range []struct {
 		name     string
 		node     api.NodeID
@@ -129,7 +126,6 @@ func TestScrollWheelBilresaRoomBindings(t *testing.T) {
 		{"long colour", "30", 12, 2, 0, []string{"power", "brightness", "colour_temperature"}, []any{"on", int64(100), int64(4000)}, []api.NodeID{"31", "32"}},
 		{"long temperature", "30", 15, 2, 0, []string{"power", "brightness", "colour_temperature"}, []any{"on", int64(100), int64(4000)}, []api.NodeID{"31", "32"}},
 		{"long brightness", "30", 18, 2, 0, []string{"power", "brightness", "colour_temperature"}, []any{"on", int64(100), int64(4000)}, []api.NodeID{"31", "32"}},
-		{"original group", "2", 7, 3, 0, []string{"adjust_brightness"}, []any{int64(5)}, []api.NodeID{"1"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			firings, err := engine.Feed(t.Context(), sampleEvent("node_event", test.node, struct {
@@ -141,16 +137,14 @@ func TestScrollWheelBilresaRoomBindings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(firings) != len(test.targets) {
+			if len(firings) != 1 || len(firings[0].Actions) != len(test.targets)*len(test.kinds) {
 				t.Fatalf("firings = %+v", firings)
 			}
-			for i, firing := range firings {
-				if len(firing.Actions) != len(test.kinds) {
-					t.Fatalf("firing %d = %+v", i, firing)
-				}
-				for j, action := range firing.Actions {
-					if action.NodeID != test.targets[i] || action.Kind != test.kinds[j] || action.Value != test.values[j] {
-						t.Fatalf("firing %d action %d = %+v", i, j, action)
+			for i, target := range test.targets {
+				for j, kind := range test.kinds {
+					action := firings[0].Actions[i*len(test.kinds)+j]
+					if action.NodeID != target || action.Kind != kind || action.Value != test.values[j] {
+						t.Fatalf("target %d action %d = %+v", i, j, action)
 					}
 				}
 			}
@@ -169,26 +163,33 @@ func TestScrollWheelBilresaRoomBindings(t *testing.T) {
 }
 
 const exampleRules = `
-den = device("Den Light", endpoint=1)
-bilresa = device("BILRESA", endpoint=0)
-presence = device("Presence Sensor")
-
-def bind_toggle(button, endpoint, light):
-    on(short_press(button, endpoint=endpoint), lambda event: [toggle(light)])
-
+den=input("light","power.on")
+presence=input("sensor","occupancy")
+button=input("button","switch")
+up=input("up","switch")
+down=input("down","switch")
 def daytime(event):
     return [power(den, "on"), brightness(den, 90), colour_temperature(den, 5000)]
-
-on(occupied(presence, endpoint=1), daytime)
-on(wheel(bilresa, up=7, down=8), lambda event: [adjust_brightness(den, event.steps * 5)])
-bind_toggle(bilresa, 9, den)
+on(occupied(presence), daytime)
+on(wheel(up, down), lambda event: [adjust_brightness(den, event.steps * 5)])
+on(short_release(button), lambda event: [toggle(den)])
 `
 
-func TestRulesPreviewPresenceWheelAndButton(t *testing.T) {
-	engine, err := Load(t.Context(), "rules.star", []byte(exampleRules))
+func testRules(t *testing.T, source string) *Engine {
+	t.Helper()
+	inputs := map[string]any{"light": endpoint("Den Light", 1), "button": endpoint("2", 9), "up": endpoint("2", 7), "down": endpoint("2", 8)}
+	if strings.Contains(source, "sensor") {
+		inputs["sensor"] = endpoint("3", 1)
+	}
+	engine, err := instantiate(t.Context(), Config{Type: "test", Inputs: inputs}, []byte(source))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return engine
+}
+
+func TestRulesPreviewPresenceWheelAndButton(t *testing.T) {
+	engine := testRules(t, exampleRules)
 	if engine.RuleCount() != 3 {
 		t.Fatalf("rule count = %d, want 3", engine.RuleCount())
 	}
@@ -234,14 +235,7 @@ func TestRulesPreviewPresenceWheelAndButton(t *testing.T) {
 }
 
 func TestDenPresenceOnOffEdges(t *testing.T) {
-	source, err := os.ReadFile("../../examples/den-presence.star")
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine, err := Load(t.Context(), "den-presence.star", source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	engine := example(t, Config{ID: "presence", Type: "den-presence", Inputs: map[string]any{"sensor": endpoint("Den Presence Sensor", 1), "targets": []any{endpoint("1", 1)}}})
 	if engine.RuleCount() != 2 {
 		t.Fatalf("registered %d rules, want 2", engine.RuleCount())
 	}
@@ -278,19 +272,18 @@ func TestDenPresenceOnOffEdges(t *testing.T) {
 }
 
 func TestSwitchPrimitivesSeparateImmediateReleaseFromCompletedGesture(t *testing.T) {
-	engine, err := Load(t.Context(), "switch.star", []byte(`
-light = device("Den Light", endpoint=1)
-button = device("BILRESA")
-on(short_release(button, endpoint=9), lambda event: [toggle(light)])
-on(single_press(button, endpoint=9), lambda event: [power(light, "on")])
-on(double_press(button, endpoint=9), lambda event: [power(light, "off")])
-on(long_press(button, endpoint=9), lambda event: [brightness(light, 50)])
-on(wheel_step(button, up=7, down=8),
+	engine := testRules(t, `
+light=input("light","power.on")
+button=input("button","switch")
+up=input("up","switch")
+down=input("down","switch")
+on(short_release(button), lambda event: [toggle(light)])
+on(single_press(button), lambda event: [power(light, "on")])
+on(double_press(button), lambda event: [power(light, "off")])
+on(long_press(button), lambda event: [brightness(light, 50)])
+on(wheel_step(up,down),
    lambda event: [adjust_brightness(light, event.steps * 5)])
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
+`)
 	if _, err := engine.Feed(t.Context(), sampleInventory(false)); err != nil {
 		t.Fatal(err)
 	}
@@ -321,42 +314,76 @@ on(wheel_step(button, up=7, down=8),
 	check(7, 6, map[string]uint8{"totalNumberOfPressesCounted": 4}, 0, nil)
 }
 
-func TestRuleValidationAndTargetResolution(t *testing.T) {
-	for _, test := range []struct {
-		name, source, want string
-	}{
-		{"no rules", `device("Den Light")`, "did not register"},
-		{"invalid trigger", `on(1, lambda e: [])`, "requires a trigger"},
-		{"invalid endpoint", `on(short_press(device("2"), endpoint=0), lambda e: [])`, "endpoint"},
-		{"invalid action", `den = device("1", endpoint=1)
-button = device("2")
-on(short_press(button, endpoint=9), lambda e: [brightness(den, 120)])`, ""},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			engine, err := Load(t.Context(), "bad.star", []byte(test.source))
-			if test.name == "invalid action" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := engine.applyInventory(sampleInventoryData(false)); err != nil {
-					t.Fatal(err)
-				}
-				_, err = engine.Feed(t.Context(), switchEvent(9, 3, nil))
-				test.want = "brightness must"
-			}
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("error = %v, want %q", err, test.want)
-			}
-		})
+func TestRuleValidation(t *testing.T) {
+	for _, source := range []string{`device("Den Light")`, `on(1, lambda e: [])`, `x=1`, `input("no_such_input","switch")`} {
+		if _, err := instantiate(t.Context(), Config{Type: "test"}, []byte(source)); err == nil {
+			t.Errorf("accepted %s", source)
+		}
 	}
-	engine, err := Load(t.Context(), "rules.star", []byte(exampleRules))
-	if err != nil {
+	engine := testRules(t, strings.Replace(exampleRules, "toggle(den)", "brightness(den,120)", 1))
+	engine.applyInventory(sampleInventoryData(false))
+	if _, err := engine.Feed(t.Context(), switchEvent(9, 3, nil)); err == nil || !strings.Contains(err.Error(), "brightness must") {
 		t.Fatal(err)
 	}
-	inventory := sampleInventoryData(false)
-	inventory.Devices = append(inventory.Devices, api.Device{NodeID: "4", Label: "Den Light"})
-	if err := engine.applyInventory(inventory); err == nil || !strings.Contains(err.Error(), "ambiguous") {
-		t.Fatalf("ambiguous label error = %v", err)
+}
+
+func TestBindingIsolationAndRecovery(t *testing.T) {
+	c := buttonConfig()
+	c.Inputs["targets"] = []any{endpoint("Den Light", 1), endpoint("4", 1)}
+	e := example(t, c)
+	inv := sampleInventoryData(false)
+	e.applyInventory(inv)
+	check := func(status string, want string) {
+		t.Helper()
+		if got := instanceStatus(api.Automation{Bindings: e.bindings()}); got != status {
+			t.Fatalf("status %s want %s: %+v", got, status, e.bindings())
+		}
+		f, err := e.Feed(t.Context(), switchEvent(9, 3, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []api.NodeID
+		for _, fire := range f {
+			for _, action := range fire.Actions {
+				ids = append(ids, action.NodeID)
+			}
+		}
+		if fmt.Sprint(ids) != want {
+			t.Fatalf("got %v want %s", ids, want)
+		}
+	}
+	feed := func(event api.Event) {
+		t.Helper()
+		if f, err := e.Feed(t.Context(), event); err != nil || len(f) > 0 {
+			t.Fatalf("unexpected replay %+v %v", f, err)
+		}
+	}
+	check("degraded", "[1]")
+	other := api.Device{NodeID: "4", Available: true, Endpoints: []api.Endpoint{lightEndpoint(1)}}
+	feed(sampleEvent("node_added", "4", other))
+	check("active", "[1 4]")
+	other.Available = false
+	feed(sampleEvent("node_updated", "4", other))
+	check("degraded", "[1]")
+	other.Available = true
+	feed(sampleEvent("node_updated", "4", other))
+	check("active", "[1 4]")
+	feed(sampleEvent("node_removed", "1", nil))
+	other.Label = "Den Light"
+	feed(sampleEvent("node_updated", "4", other))
+	check("degraded", "[4]")
+	feed(sampleEvent("node_removed", "2", nil))
+	check("failed", "[]")
+	feed(sampleEvent("node_added", "2", inv.Devices[1]))
+	check("degraded", "[4]")
+	feed(sampleEvent("node_added", "1", inv.Devices[0]))
+	check("active", "[1 4]")
+	inv.Devices = append(inv.Devices, other)
+	e = example(t, c)
+	e.applyInventory(inv)
+	check("degraded", "[4]")
+	if !strings.Contains(e.bindings()[1].Error, "ambiguous") {
+		t.Fatal(e.bindings())
 	}
 }
 
@@ -367,9 +394,9 @@ func sampleInventory(occupied bool) api.Event {
 func sampleInventoryData(occupied bool) api.Inventory {
 	state, _ := json.Marshal(occupied)
 	return api.Inventory{Ready: true, Devices: []api.Device{
-		{NodeID: "1", Label: "Den Light", Endpoints: []api.Endpoint{{ID: 1}}},
-		{NodeID: "2", Label: "BILRESA", Endpoints: []api.Endpoint{{ID: 7}, {ID: 8}, {ID: 9}}},
-		{NodeID: "3", Label: "Presence Sensor", Endpoints: []api.Endpoint{{ID: 1, States: []api.State{{Name: "occupancy", Value: state}}}}},
+		{NodeID: "1", Available: true, Label: "Den Light", Endpoints: []api.Endpoint{lightEndpoint(1)}},
+		{NodeID: "2", Available: true, Label: "BILRESA", Endpoints: []api.Endpoint{buttonEndpoint(7), buttonEndpoint(8), buttonEndpoint(9)}},
+		{NodeID: "3", Available: true, Label: "Presence Sensor", Endpoints: []api.Endpoint{{ID: 1, ServerClusters: []api.Cluster{{ID: 1030}}, States: []api.State{{Name: "occupancy", Value: state}}}}},
 	}}
 }
 
@@ -393,4 +420,48 @@ func switchEvent(endpoint uint16, eventID uint32, fields map[string]uint8) api.E
 func sampleEvent(kind string, id api.NodeID, value any) api.Event {
 	data, _ := json.Marshal(value)
 	return api.Event{Type: kind, NodeID: id, Data: data, ObservedAt: time.Date(2026, 11, 3, 16, 40, 20, 0, time.UTC)}
+}
+
+func TestCollectionCanDecideUsingBoundPowerState(t *testing.T) {
+	c := buttonConfig()
+	c.Type = "group"
+	c.Parameters = nil
+	c.Inputs["targets"] = []any{endpoint("Den Light", 1), endpoint("4", 1)}
+	engine, err := instantiate(t.Context(), c, []byte(`
+button=input("button","switch")
+targets=inputs("targets","power.on","power.off")
+def group(event):
+    mode = "off" if any([t.power for t in targets if t.available]) else "on"
+    return [power(t, mode) for t in targets]
+on(short_release(button), group)
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := sampleInventoryData(false)
+	other := api.Device{NodeID: "4", Available: true, Endpoints: []api.Endpoint{lightEndpoint(1)}}
+	other.Endpoints[0].Power = new(true)
+	inv.Devices = append(inv.Devices, other)
+	engine.applyInventory(inv)
+	check := func(count int, mode string) {
+		t.Helper()
+		f, err := engine.Feed(t.Context(), switchEvent(9, 3, nil))
+		if err != nil || len(f) != 1 || len(f[0].Actions) != count {
+			t.Fatalf("%+v %v", f, err)
+		}
+		for _, a := range f[0].Actions {
+			if a.Value != mode {
+				t.Fatal(a)
+			}
+		}
+	}
+	check(2, "off")
+	other.Endpoints[0].Capabilities = []string{"power.on"}
+	if _, err := engine.Feed(t.Context(), sampleEvent("node_updated", "4", other)); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "on")
+	if !strings.Contains(engine.bindings()[2].Error, "power.off") {
+		t.Fatal(engine.bindings())
+	}
 }

@@ -62,10 +62,11 @@ func (c *Client) Light(ctx context.Context, request api.LightRequest) (api.Light
 }
 
 func (c *Client) setColor(ctx context.Context, id api.NodeID, endpoint uint16, color string) error {
-	if !c.controlling.CompareAndSwap(false, true) {
-		return api.ErrBusy
+	release, err := c.beginControl(id, endpoint)
+	if err != nil {
+		return err
 	}
-	defer c.controlling.Store(false)
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, automationActionTimeout)
 	defer cancel()
 	c.mu.Lock()

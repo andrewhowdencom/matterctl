@@ -31,24 +31,24 @@ func (*activitySource) RecordingStatus() api.RecordingStatus {
 	return api.RecordingStatus{State: "healthy"}
 }
 func (*activitySource) Record(api.HistoryEntry) {}
-func (s *activitySource) Automations(context.Context) ([]api.AutomationFile, error) {
-	return []api.AutomationFile{{Name: "den.star", Rules: 2, Status: "active", Paused: s.paused}}, nil
+func (s *activitySource) Automations(context.Context) ([]api.Automation, error) {
+	return []api.Automation{{ID: "den-presence", Name: "Den presence", Rules: 2, Status: "active", Paused: s.paused}}, nil
 }
-func (s *activitySource) SetAutomationPaused(_ context.Context, name string, paused bool) (api.AutomationFile, error) {
+func (s *activitySource) SetAutomationPaused(_ context.Context, name string, paused bool) (api.Automation, error) {
 	s.paused = paused
-	return api.AutomationFile{Name: name, Rules: 2, Paused: paused, Status: "paused"}, nil
+	return api.Automation{ID: name, Name: "Den presence", Rules: 2, Paused: paused, Status: "paused"}, nil
 }
 
 func TestActivityAPIUsesSameHistoryAndPauseContract(t *testing.T) {
 	source := &activitySource{}
 	handler := handler(slog.New(slog.NewTextHandler(io.Discard, nil)), WithHistory(source), WithAutomations(source))
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/history?device=1&file=den.star&limit=5", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/history?device=1&file=den-presence&limit=5", nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("history status %d: %s", response.Code, response.Body.String())
 	}
-	if source.query.Device != "1" || source.query.File != "den.star" || source.query.Limit != 5 ||
+	if source.query.Device != "1" || source.query.File != "den-presence" || source.query.Limit != 5 ||
 		time.Since(source.query.Since) > 8*24*time.Hour {
 		t.Fatalf("history query %#v", source.query)
 	}
@@ -57,7 +57,7 @@ func TestActivityAPIUsesSameHistoryAndPauseContract(t *testing.T) {
 		t.Fatalf("history response %#v, %v", page, err)
 	}
 
-	request = httptest.NewRequest(http.MethodPut, "/api/v1/automations/den.star/pause", strings.NewReader(`{"paused":true}`))
+	request = httptest.NewRequest(http.MethodPut, "/api/v1/automations/den-presence/pause", strings.NewReader(`{"paused":true}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", "https://elsewhere.example")
 	response = httptest.NewRecorder()
@@ -66,7 +66,7 @@ func TestActivityAPIUsesSameHistoryAndPauseContract(t *testing.T) {
 		t.Fatalf("cross-origin pause status %d, paused=%t", response.Code, source.paused)
 	}
 
-	request = httptest.NewRequest(http.MethodPut, "/api/v1/automations/den.star/pause", strings.NewReader(`{"paused":true}`))
+	request = httptest.NewRequest(http.MethodPut, "/api/v1/automations/den-presence/pause", strings.NewReader(`{"paused":true}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", "http://example.com")
 	response = httptest.NewRecorder()

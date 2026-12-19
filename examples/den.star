@@ -1,20 +1,15 @@
-# Example for the current Den Light, BILRESA scroll wheel, and FP300 sensor.
-# Device labels are exact Matter labels; use a node ID where no label exists.
-den = device("Den Light", endpoint=1)
-bilresa = device("Den Scroll Wheel")
-presence = device("Den Presence Sensor")
-
-def bind_toggle(button, endpoint, light):
-    on(short_release(button, endpoint=endpoint), lambda event: [toggle(light)])
+# Alternative combined example. Each source remains independent.
+sensor = input("sensor", "occupancy")
+up = input("up", "switch")
+down = input("down", "switch")
+button = input("button", "switch")
+targets = inputs("targets", "power.on")
 
 def daytime(event):
-    return [
-        power(den, "on"),
-        brightness(den, 90),
-        colour_temperature(den, 5000),
-    ]
+    return [action for t in targets for action in [
+        power(t, "on"), brightness(t, 90), colour_temperature(t, 5000),
+    ]]
 
-on(occupied(presence, endpoint=1), daytime)
-on(wheel_step(bilresa, up=7, down=8),
-   lambda event: [adjust_brightness(den, event.steps * 5)])
-bind_toggle(bilresa, 9, den)
+on(occupied(sensor), daytime)
+on(wheel_step(up, down), lambda event: [adjust_brightness(t, event.steps * 5) for t in targets])
+on(short_release(button), lambda event: [toggle(t) for t in targets])

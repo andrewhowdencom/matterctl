@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyEvent, applyInventory, beginCommission, commissionOutcome, compactDeviceReadings, consumeNDJSON, deviceName, deviceOverview, deviceRole, deviceType, endpointName, endpointReadings, endpointState, orderedDevices, reconcileRemoval, semanticTagName, submitCommission, submitRemoval, switchAction, validCommissionCode, validDeviceName } from "./app.mjs";
+import { relationships, applyEvent, applyInventory, beginCommission, commissionOutcome, compactDeviceReadings, consumeNDJSON, deviceName, deviceOverview, deviceRole, deviceType, endpointName, endpointReadings, endpointState, orderedDevices, reconcileRemoval, semanticTagName, submitCommission, submitRemoval, switchAction, validCommissionCode, validDeviceName } from "./app.mjs";
 
 const denLight = {
   node_id: "1",
@@ -254,4 +254,14 @@ test("live removal or a fresh snapshot settles an in-flight or uncertain removal
     assert.equal(reconcileRemoval(operation, result).kind, "success");
     assert.equal(reconcileRemoval(operation, inventory(true, [])).kind, "success");
   }
+});
+
+test("device relationships include all configured roles even before a firing", () => {
+  const instance = { id: "room", name: "Room", status: "degraded", bindings: [
+    { node_id: "2", role: "up", endpoint: 1 }, { node_id: "2", role: "down", endpoint: 2 },
+    { node_id: "3", role: "targets", endpoint: 4, error: "Offline" },
+  ] };
+  assert.deepEqual(relationships([instance], "2")[0].roles, ["up · endpoint 1", "down · endpoint 2"]);
+  assert.equal(relationships([instance], "3")[0].status, "degraded");
+  assert.deepEqual(relationships([instance], "4"), []);
 });
