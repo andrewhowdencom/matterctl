@@ -216,6 +216,8 @@ func (e *Engine) resolve() {
 	}
 }
 
+const offlineProblem = "Offline"
+
 func (e *Engine) problem(ref *deviceRef) string {
 	if ref.selector == "" {
 		return "Unbound"
@@ -236,19 +238,20 @@ func (e *Engine) problem(ref *deviceRef) string {
 		return "Node missing"
 	}
 	ref.label = d.Label
-	if !d.Available {
-		return "Offline"
-	}
 	for _, ep := range d.Endpoints {
 		if ep.ID != ref.endpoint {
 			continue
 		}
-		ref.power = ep.Power
 		for _, capability := range ref.capabilities {
 			if !supports(ep, capability) {
 				return "Missing capability " + capability
 			}
 		}
+		// Only compatible endpoints may be saved while offline.
+		if !d.Available {
+			return offlineProblem
+		}
+		ref.power = ep.Power
 		return ""
 	}
 	return "Endpoint missing"

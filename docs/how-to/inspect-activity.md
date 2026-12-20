@@ -35,8 +35,9 @@ link back to the automations that use the device.
    The ID must be unique and stays with the instance in history.
 2. Choose a type and fill in its parameters. For custom definitions, use
    numbers, `true`, `false` or text. Quote numeric text to keep it a string.
-3. Select **Choose endpoints**. Choose a compatible trigger and targets,
-   or leave roles unbound until devices are available.
+3. Select **Choose endpoints**. For each trigger and target, choose the
+   device first. If it has just one compatible endpoint, the editor selects
+   it for you. Otherwise choose the endpoint. You can leave roles unbound.
 4. Select **Create automation**. The new card shows its status. A fully
    configured instance can respond to the next trigger immediately.
    **Back** returns to the details. **Cancel** or Escape discards the draft.
@@ -44,13 +45,18 @@ link back to the automations that use the device.
 ## Edit bindings
 
 1. On **Automations**, select **Edit bindings** for the instance.
-2. Select an endpoint for each role you want to change. Check multiple
-   endpoints when the role allows it. The editor offers online endpoints
-   with the required capabilities and keeps existing offline selections.
-3. To disconnect a role, select **Unbound** or clear all its checkboxes.
+2. Choose a device and endpoint for each role you want to change. Use
+   **Add target** to control more than one light. Use **Remove** to drop
+   individual rows.
+3. To disconnect a role, select **Unbound** on its remaining row.
 4. Choose **Save bindings**. Changes apply to future triggers and survive
    restarts. A command already sent may finish. **Cancel** or Escape
    discards the draft.
+
+The editor uses the device inventory when you open the picker. You can
+select compatible **Offline** devices. The service skips offline targets
+and ignores offline triggers until they reconnect. Expand **Incompatible
+devices** under a role to see which capabilities a device lacks.
 
 A saved selection replaces the whole list for that role. Other roles keep
 their existing mappings. New selections use node IDs, so renaming a device

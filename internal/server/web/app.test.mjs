@@ -342,32 +342,51 @@ test("device relationships include all configured roles even before a firing", (
   assert.deepEqual(relationships([instance], "4"), []);
 });
 
-import { automationID, endpointChoices, parameterValue } from "./automations.mjs";
+import { automationID, deviceChoices, parameterValue } from "./automations.mjs";
 
-test("binding editor keeps offline selectors and filters by all required capabilities", () => {
+test("the picker groups endpoints by node and preserves saved selectors", () => {
   const role = { device: "Den Light", node_id: "1", endpoint: 1, capabilities: ["power.on", "brightness.set"], error: "Offline" };
-  const choices = endpointChoices([role], [
-    denLight,
+  const lost = { ...role, device: "Missing Lamp", node_id: "", endpoint: 3, error: "Node missing" };
+  const { choices } = deviceChoices([role, lost], [
+    { ...denLight, available: false, endpoints: [{ id: 1, capabilities: role.capabilities }] },
     { node_id: "2", label: "Den Light", available: true, endpoints: [
       { id: 1, capabilities: ["power.on"] }, { id: 2, capabilities: role.capabilities },
     ] },
     { node_id: "3", available: false, endpoints: [{ id: 1, capabilities: role.capabilities }] },
   ]);
-  assert.deepEqual(choices.map(c => c.value), [{ device: "Den Light", endpoint: 1 }, { device: "2", endpoint: 2 }]);
-  assert.match(choices[0].text, /Offline/);
-  assert.equal(choices[0].selected, true);
-  assert.equal(choices[1].selected, false);
+  assert.match(choices.get("1").text, /Den Light · node 1/);
+  assert.equal(choices.get("1").offline, true);
+  assert.match(choices.get("2").text, /Den Light · node 2/);
+  assert.equal(choices.get("3").offline, true);
+  assert.deepEqual([...choices.values()].flatMap(d => d.endpoints.map(ep => ep.value)), [
+    { device: "Den Light", endpoint: 1 }, { device: "2", endpoint: 2 },
+    { device: "3", endpoint: 1 }, { device: "Missing Lamp", endpoint: 3 },
+  ]);
+});
+
+test("incompatible devices explain missing capabilities on non-root endpoints", () => {
+  const capabilities = ["power.on", "brightness.set", "color.temperature"];
+  const { choices, excluded } = deviceChoices([{ capabilities }], [
+    { node_id: "1", endpoints: [{ id: 0, capabilities }, { id: 1, capabilities: ["power.on"] }] },
+    { node_id: "2", endpoints: [{ id: 1, capabilities: ["power.on"] }, { id: 2, capabilities: capabilities.slice(1) }] },
+    { node_id: "3", endpoints: [{ id: 0, capabilities }] },
+  ]);
+  assert.equal(choices.size, 0);
+  assert.deepEqual(excluded.map(d => d.reason), [
+    "Missing brightness, colour temperature", "No single endpoint supports all required capabilities", "No application endpoints",
+  ]);
 });
 
 test("binding editor offers specific button and sensor endpoints for an unbound role", () => {
   const device = { node_id: "18446744069414584320", available: true, endpoints: [
-    { id: 1, server_clusters: [{ id: 59 }] },
+    { id: 1, server_clusters: [{ id: 59 }], tags: [{ namespace: 67, tag: 0 }, { namespace: 67, tag: 8, label: "button 1" }] },
     { id: 2, server_clusters: [{ id: 1030 }] },
     { id: 3, server_clusters: [{ id: 59 }] },
   ] };
   for (const [capability, endpoints] of [["switch", [1, 3]], ["occupancy", [2]]]) {
-    const choices = endpointChoices([{ device: "", capabilities: [capability] }], [device]);
-    assert.deepEqual(choices.map(c => c.value), endpoints.map(endpoint => ({ device: device.node_id, endpoint })));
+    const { choices } = deviceChoices([{ device: "", capabilities: [capability] }], [device]);
+    if (capability === "switch") assert.equal(choices.get(device.node_id).endpoints[0].text, "1 · Button 1 (On)");
+    assert.deepEqual(choices.get(device.node_id).endpoints.map(c => c.value), endpoints.map(endpoint => ({ device: device.node_id, endpoint })));
   }
 });
 

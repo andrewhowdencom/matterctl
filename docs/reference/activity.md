@@ -112,8 +112,10 @@ Send the current revision and only the roles to change.
 Each array replaces that role in order. A single role accepts at most one
 endpoint. Send `[]` to
 remove a role's assignments. Omitted roles stay unchanged. `null` is invalid.
-New entries require an available, compatible node ID and endpoint. Existing
-selectors can remain, including offline devices and configured labels.
+For both creation and edits, new entries must use a node ID and nonzero
+endpoint from the current inventory. The endpoint must support every
+capability required by the role, even when the device is offline. Existing
+selectors can remain, including missing devices and configured labels.
 
 Success returns the updated instance. Invalid roles or selections return
 400, unknown instances return 404 and stale revisions return 409. Refresh

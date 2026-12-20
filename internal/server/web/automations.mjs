@@ -1,4 +1,4 @@
-import { deviceName, endpointName } from "./app.mjs";
+import { deviceName, endpointName, orderedDevices, semanticTagName } from "./app.mjs";
 
 const editor = globalThis.document?.querySelector("#binding-editor");
 const list = globalThis.document?.querySelector("#instances");
@@ -131,33 +131,71 @@ function supports(endpoint, capability) {
   return endpoint.capabilities?.includes(capability);
 }
 
-// Keep configured selectors in their existing order, even while offline.
-// New choices use node IDs, including when names are duplicated.
-export function endpointChoices(bindings, devices) {
-  function choice(device, ep, value, selected, error) {
+const capabilityNames = {
+  switch: "switch events", occupancy: "occupancy sensing",
+  "power.on": "power on", "power.off": "power off", "power.toggle": "power toggle",
+  "brightness.set": "brightness", "color.temperature": "colour temperature",
+  "color.hue_saturation": "hue and saturation",
+};
+
+function bindingKey(b) {
+  return b.node_id || "saved:" + b.device;
+}
+
+function endpointText(ep) {
+  const title = endpointName(ep);
+  if (title === "Endpoint " + ep.id) return title;
+  const label = title.replace(/ · [0-9]+$/, "");
+  const action = ep.tags?.find(tag => tag.namespace === 67 && (tag.tag === 0 || tag.tag === 1));
+  const hint = action && semanticTagName(action);
+  return ep.id + " · " + label + (hint && hint !== label ? " (" + hint + ")" : "");
+}
+
+// Keep saved selectors even if a node disappeared or no longer supports the role.
+// New assignments always use node IDs, including when names are duplicated.
+export function deviceChoices(bindings, devices) {
+  const required = bindings[0].capabilities;
+  const choices = new Map();
+  const excluded = [];
+  for (const device of orderedDevices(devices)) {
+    const key = device.node_id;
     const name = deviceName(device);
-    const node = device.node_id && name !== "Node " + device.node_id ? " · node " + device.node_id : "";
-    const title = endpointName(ep);
-    const endpoint = "Endpoint " + ep.id;
-    const label = title === endpoint ? "" : title.replace(/ · [0-9]+$/, "") + " · ";
-    const text = label + name + node + " · " + endpoint + (error ? " · " + error : "");
-    return { text, selected, value };
-  }
-  const choices = bindings.filter(b => b.device).map(b => {
-    const device = devices.find(d => d.node_id === b.node_id) ||
-      { node_id: b.node_id, label: b.label || (b.node_id === b.device ? "" : b.device) };
-    const ep = device.endpoints?.find(ep => ep.id === b.endpoint) || { id: b.endpoint };
-    return choice(device, ep, { device: b.device, endpoint: b.endpoint }, true, b.error);
-  });
-  for (const device of devices) {
-    if (!device.available) continue;
-    for (const ep of device.endpoints || []) {
-      if (!ep.id || !bindings[0].capabilities.every(c => supports(ep, c))) continue;
-      if (bindings.some(b => b.node_id === device.node_id && b.endpoint === ep.id)) continue;
-      choices.push(choice(device, ep, { device: device.node_id, endpoint: ep.id }, false));
+    const node = name === "Node " + key ? "" : " · node " + key;
+    const text = name + node;
+    const endpoints = [];
+    const candidates = (device.endpoints || []).filter(ep => ep.id);
+    for (const ep of candidates) {
+      if (!required.every(c => supports(ep, c))) continue;
+      endpoints.push({ id: ep.id, text: endpointText(ep), value: { device: key, endpoint: ep.id } });
+    }
+    if (endpoints.length) {
+      choices.set(key, { text, endpoints, offline: !device.available });
+    } else {
+      const missing = required.filter(c => !candidates.some(ep => supports(ep, c)));
+      const reason = !candidates.length ? "No application endpoints" : missing.length
+        ? "Missing " + missing.map(c => capabilityNames[c] || c).join(", ")
+        : "No single endpoint supports all required capabilities";
+      excluded.push({ text, reason });
     }
   }
-  return choices;
+  for (const b of bindings) {
+    if (!b.device) continue;
+    const key = bindingKey(b);
+    if (!choices.has(key)) {
+      const name = b.label || (b.node_id === b.device ? "Node " + b.device : b.device);
+      const node = b.node_id && name !== "Node " + b.node_id ? " · node " + b.node_id : "";
+      choices.set(key, { text: name + node, endpoints: [] });
+    }
+    const group = choices.get(key);
+    let ep = group.endpoints.find(ep => ep.id === b.endpoint);
+    if (!ep) {
+      ep = { id: b.endpoint, text: "Endpoint " + b.endpoint };
+      group.endpoints.push(ep);
+    }
+    ep.value = { device: b.device, endpoint: b.endpoint };
+    ep.error = b.error;
+  }
+  return { choices, excluded };
 }
 
 function roleField(bindings, devices, onChange) {
@@ -167,44 +205,112 @@ function roleField(bindings, devices, onChange) {
   const kind = b.source ? "Trigger" : "Target";
   const title = [kind.toLowerCase(), kind.toLowerCase() + "s"].includes(name) ? name : kind + " · " + name;
   field.append(el("legend", "", title));
-  const options = el("div", "role-options");
-  const choices = endpointChoices(bindings, devices);
-  let selected;
-  if (b.many) {
-    const boxes = choices.map(choice => {
-      const row = el("label", "");
-      const box = el("input", "");
-      box.type = "checkbox";
-      box.checked = choice.selected;
-      row.append(box, choice.text);
-      options.append(row);
-      return box;
-    });
-    selected = () => choices.filter((_, i) => boxes[i].checked).map(c => c.value);
-  } else {
-    const select = el("select", "");
-    select.setAttribute("aria-label", name);
-    select.add(new Option("Unbound", ""));
-    choices.forEach((c, i) => select.add(new Option(c.text, String(i), false, c.selected)));
-    const detail = el("p", "field-help");
-    const describe = () => { detail.textContent = select.value === "" ? "" : choices[select.value].text; };
-    select.addEventListener("change", describe);
-    describe();
-    options.append(select, detail);
-    selected = () => select.value === "" ? [] : [choices[select.value].value];
-  }
-  if (!choices.length) options.append(el("p", "field-help", "No compatible endpoints available."));
-  field.append(options);
-  const initial = JSON.stringify(selected());
+  const { choices, excluded } = deviceChoices(bindings, devices);
+  const rows = el("div", "role-options");
+  const add = el("button", "text-button", "Add " + kind.toLowerCase());
+  add.type = "button";
   const warning = el("p", "binding-error", "This role will be unbound.");
-  warning.hidden = true;
+  const saved = bindings.filter(b => b.device);
+  const initial = JSON.stringify(saved.map(({ device, endpoint }) => ({ device, endpoint })));
+  const controls = [];
+
+  function refresh() {
+    const selected = new Set(controls.map(row => row.selection()).filter(Boolean));
+    const used = ep => selected.has(ep);
+    for (const { device, endpoint, remove, detail, selection } of controls) {
+      const group = choices.get(device.value);
+      const current = selection();
+      for (const option of device.options) {
+        if (option.value) option.disabled = !option.selected && choices.get(option.value).endpoints.every(used);
+      }
+      group?.endpoints.forEach((ep, i) => {
+        endpoint.options[i + 1].disabled = current !== ep && used(ep);
+      });
+      remove.hidden = controls.length === 1;
+      remove.setAttribute("aria-label", "Remove " + (group?.text || kind.toLowerCase()) + (current ? ", " + current.text : ""));
+      const issue = current?.error || (group?.offline ? "Offline" : "");
+      detail.textContent = issue === "Offline" ? group.text + " is offline. You can save it now and use it once it reconnects." : issue;
+      detail.hidden = !detail.textContent;
+    }
+    add.disabled = selected.size < controls.length || [...choices.values()].every(group => group.endpoints.every(used));
+    const values = [...selected].map(ep => ep.value);
+    const changed = JSON.stringify(values) !== initial;
+    warning.hidden = !changed || controls.some(row => row.device.value);
+    onChange(b.role, changed ? values : undefined);
+  }
+
+  function appendRow(binding) {
+    const row = el("div", "binding-row");
+    function select(label) {
+      const wrapper = el("label", "", label);
+      const control = el("select", "");
+      wrapper.append(control);
+      row.append(wrapper);
+      return control;
+    }
+    const device = select("Device");
+    const endpoint = select("Endpoint");
+    const remove = el("button", "text-button", "Remove");
+    remove.type = "button";
+    const detail = el("p", "field-help");
+    detail.setAttribute("role", "status");
+    row.append(remove, detail);
+    rows.append(row);
+    device.add(new Option("Unbound", ""));
+    for (const [key, group] of choices) {
+      device.add(new Option((group.offline ? "Offline · " : "") + group.text, key));
+    }
+    if (binding) device.value = bindingKey(binding);
+    function populate(id) {
+      const endpoints = choices.get(device.value)?.endpoints || [];
+      endpoint.disabled = !device.value;
+      endpoint.required = Boolean(device.value);
+      endpoint.replaceChildren(new Option(device.value ? "Choose endpoint" : "Choose a device first", ""));
+      for (const ep of endpoints) endpoint.add(new Option(ep.text, String(ep.id)));
+      const free = endpoints.filter(ep => !controls.some(other => other.device !== device && other.selection() === ep));
+      if (id || free.length === 1) endpoint.value = String(id || free[0].id);
+    }
+    // The first option is the placeholder. The others follow inventory order.
+    const selection = () => choices.get(device.value)?.endpoints[endpoint.selectedIndex - 1];
+    const control = { device, endpoint, remove, detail, selection };
+    controls.push(control);
+    populate(binding?.endpoint);
+    device.onchange = () => { populate(); refresh(); };
+    endpoint.onchange = refresh;
+    remove.onclick = () => {
+      const index = controls.indexOf(control);
+      controls.splice(index, 1);
+      row.remove();
+      refresh();
+      (controls[index] || controls.at(-1)).device.focus();
+    };
+    return device;
+  }
+
+  field.append(rows);
+  if (saved.length) saved.forEach(appendRow);
+  else appendRow();
+  if (b.many) {
+    field.append(add);
+    add.onclick = () => {
+      const next = appendRow();
+      refresh();
+      next.focus();
+    };
+  }
   field.append(warning);
-  field.onchange = () => {
-    const value = selected();
-    const changed = JSON.stringify(value) !== initial;
-    warning.hidden = !changed || value.length !== 0;
-    onChange(b.role, changed ? value : undefined);
-  };
+  if (!choices.size) field.append(el("p", "field-help", "No compatible endpoints available."));
+  if (excluded.length) {
+    const details = el("details", "incompatible");
+    details.append(el("summary", "", "Incompatible devices (" + excluded.length + ")"));
+    for (const { text, reason } of excluded) {
+      const entry = el("p", "field-help");
+      entry.append(el("strong", "", text), " · " + reason);
+      details.append(entry);
+    }
+    field.append(details);
+  }
+  refresh();
   return field;
 }
 
@@ -335,6 +441,7 @@ async function editBindings(item) {
     details.hidden = !show;
     for (const control of details.querySelectorAll("input, select")) control.disabled = !show;
     roles.hidden = show;
+    for (const field of roles.querySelectorAll("fieldset")) field.disabled = show;
     back.hidden = show || Boolean(item);
     form.querySelector("#edit-step").textContent = item ? "Edit bindings" : (show ? "Step 1 of 2" : "Step 2 of 2");
     form.querySelector("h2").textContent = show ? "Add automation" : (item || draft).name;

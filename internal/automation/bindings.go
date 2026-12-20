@@ -215,7 +215,7 @@ func (item *instance) editedInputs(edit api.BindingEdit) (api.BindingInputs, err
 	return inputs, nil
 }
 
-// Existing offline selectors can stay in a collection. New selections must
+// Keep existing selectors, including missing nodes. New selections must
 // identify compatible endpoints in the current inventory by node ID.
 func (item *instance) validateSelections(next *Engine, edit api.BindingEdit) error {
 	type selection struct {
@@ -236,13 +236,13 @@ func (item *instance) validateSelections(next *Engine, edit api.BindingEdit) err
 			return fmt.Errorf("%w: duplicate endpoint for %s", api.ErrInvalidRequest, ref.role)
 		}
 		seen[key] = true
-		if ref.selector == string(ref.resolved) && ref.problem == "" {
+		if ref.selector == string(ref.resolved) && (ref.problem == "" || ref.problem == offlineProblem) {
 			continue
 		}
 		if !slices.ContainsFunc(item.info.Bindings, func(b api.Binding) bool {
 			return b.Role == ref.role && b.Device == ref.selector && b.Endpoint == ref.endpoint
 		}) {
-			return fmt.Errorf("%w: select an available, compatible endpoint for %s", api.ErrInvalidRequest, ref.role)
+			return fmt.Errorf("%w: select a compatible endpoint for %s", api.ErrInvalidRequest, ref.role)
 		}
 	}
 	return nil

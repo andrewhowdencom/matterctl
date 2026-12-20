@@ -38,7 +38,7 @@
   .instance footer small { width: 100%; }
 }
 
-#binding-editor { width: min(36rem, 94vw); max-height: 90dvh; padding: 0; color: #202821; border: 1px solid #d5dcd3; border-radius: 16px; box-shadow: 0 16px 48px #20282133; }
+#binding-editor { width: min(43rem, 94vw); max-height: 90dvh; padding: 0; color: #202821; border: 1px solid #d5dcd3; border-radius: 16px; box-shadow: 0 16px 48px #20282133; }
 #binding-editor::backdrop { background: #20282175; }
 #binding-editor form { display: flex; flex-direction: column; max-height: 89dvh; padding: clamp(1rem, 4vw, 1.5rem); gap: 1rem; overflow-wrap: anywhere; }
 #binding-editor h2 { font-size: 1.25rem; margin-bottom: 0; }
@@ -49,14 +49,19 @@
 .role { border: 0; border-top: 1px solid #d5dcd3; margin: 0; padding: .75rem 0 0; min-width: 0; }
 .role + .role { margin-top: 1.2rem; }
 .role legend { font-weight: 700; font-size: .95rem; padding: 0 .75rem 0 0; text-transform: capitalize; }
-.role select { width: 100%; padding: .7rem; font: inherit; background: white; border: 1px solid #aabdae; border-radius: .5rem; color: inherit; }
-.role label { display: flex; align-items: center; gap: .65rem; min-height: 44px; cursor: pointer; padding: .5rem; border-radius: .5rem; font-size: .92rem; }
-.role label:has(:checked) { background: #edf4eb; }
-.role label:hover { background: #f5f4ee; }
-.role input { flex: none; width: 1.1rem; height: 1.1rem; accent-color: #345e41; }
+.binding-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: .6rem; align-items: end; }
+.binding-row + .binding-row { margin-top: .9rem; }
+.binding-row label { display: grid; gap: .4rem; min-width: 0; font-size: .9rem; font-weight: 650; }
+.binding-row .field-help { grid-column: 1 / -1; margin: 0; }
+.role button { min-height: 44px; }
+#binding-editor select:disabled { background: #f5f4ee; color: #536859; }
+.incompatible summary { padding: .75rem 0; cursor: pointer; color: #345e41; font-size: .88rem; font-weight: 650; }
+.incompatible .field-help { margin: 0 0 .45rem; }
 .role :focus-visible { outline: 3px solid #71a682; outline-offset: 2px; }
-@media (min-width: 621px) {
-  .role select + .field-help { display: none; }
+@media (max-width: 640px) {
+  .binding-row { grid-template-columns: minmax(0, 1fr); }
+  .binding-row button { justify-self: end; }
+  .binding-row + .binding-row { border-top: 1px solid #d5dcd3; padding-top: .8rem; }
 }
 
 #add-automation { flex: none; min-height: 44px; }
@@ -67,7 +72,7 @@
 #details label { display: grid; gap: .4rem; margin-top: 1rem; font-size: .9rem; font-weight: 650; }
 #details > label:first-child { margin-top: 0; }
 #parameters label { text-transform: capitalize; }
-#details input, #details select { width: 100%; min-width: 0; min-height: 44px; padding: .7rem; font: inherit; font-size: 1rem; font-weight: 400; color: inherit; background: white; border: 1px solid #aabdae; border-radius: .5rem; }
+#details input, #binding-editor select { width: 100%; min-width: 0; min-height: 44px; padding: .7rem; font: inherit; font-size: 1rem; font-weight: 400; color: inherit; background: white; border: 1px solid #aabdae; border-radius: .5rem; }
 #details :focus-visible, .instance:focus-visible { outline: 3px solid #71a682; outline-offset: 2px; }
 @media (max-width: 420px) {
   #binding-editor footer { gap: .25rem; }

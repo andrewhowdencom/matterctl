@@ -9,7 +9,8 @@ without a definitions directory. Install additional types as `.star` files.
 ## Bind a button
 
 Choose **button power**, set **Power** to **On**, then select **Choose
-endpoints**. Choose a button and check both targets. Select **Create
+endpoints**. Choose the remote and its button, then the first light.
+Select **Add target** and choose the second light. Select **Create
 automation**. A short release on that button will now switch on both
 devices. You can also prepare the following `automations.yaml` while the
 service is stopped.

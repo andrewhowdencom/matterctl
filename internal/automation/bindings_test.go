@@ -171,3 +171,51 @@ func writeLegacyBindings(t *testing.T, path string, state map[string]api.Binding
 	}
 	return os.WriteFile(path, data, 0600)
 }
+
+func TestBindOfflineDevices(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "automations.yaml")
+	m := emptyManager(t, path)
+	inv := sampleInventoryData(false)
+	inv.Devices[0].Available = false
+	inv.Devices[1].Available = false
+	m.baseline.applyInventory(inv)
+	draft := api.AutomationDraft{
+		ID: "lamp", Type: "button-power", Parameters: map[string]any{"power": "on"},
+		Inputs: api.BindingInputs{"button": {endpoint("2", 7)}, "targets": {endpoint("1", 1)}},
+	}
+	created, err := m.CreateAutomation(t.Context(), draft)
+	if err != nil || created.Status != "failed" || created.Bindings[0].Error != "Offline" || created.Bindings[1].Error != "Offline" {
+		t.Fatalf("create offline: %+v %v", created, err)
+	}
+	for _, invalid := range []api.BindingInputs{
+		{"targets": {endpoint("2", 7)}},
+		{"targets": {endpoint("1", 99)}},
+		{"button": {endpoint("BILRESA", 9)}},
+	} {
+		edit := api.BindingEdit{Revision: created.Revision, Inputs: invalid}
+		if _, err := m.SetAutomationBindings(t.Context(), draft.ID, edit); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("invalid offline binding %+v: %v", invalid, err)
+		}
+	}
+	edited, err := m.SetAutomationBindings(t.Context(), draft.ID, api.BindingEdit{
+		Revision: created.Revision, Inputs: api.BindingInputs{"button": {endpoint("2", 9)}},
+	})
+	if err != nil || edited.Bindings[0].Error != "Offline" {
+		t.Fatalf("edit offline: %+v %v", edited, err)
+	}
+	m = emptyManager(t, path)
+	item := m.byID[draft.ID]
+	inv.Devices[1].Available = true
+	item.engine.applyInventory(inv)
+	runs, err := item.engine.Feed(t.Context(), switchEvent(9, 3, nil))
+	if err != nil || len(runs) != 1 || len(runs[0].Actions) != 0 {
+		t.Fatalf("offline target: %+v %v", runs, err)
+	}
+	inv.Devices[0].Available = true
+	item.engine.applyInventory(inv)
+	m.refresh(item)
+	runs, err = item.engine.Feed(t.Context(), switchEvent(9, 3, nil))
+	if err != nil || item.info.Status != "active" || len(runs) != 1 || len(runs[0].Actions) != 1 || runs[0].Actions[0].NodeID != "1" {
+		t.Fatalf("reconnected: %+v %v", runs, err)
+	}
+}
