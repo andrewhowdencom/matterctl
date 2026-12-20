@@ -18,13 +18,14 @@ func (m *Manager) AutomationTypes(ctx context.Context) ([]string, error) {
 		return nil, api.ErrUnavailable
 	}
 	names := slices.Sorted(maps.Keys(builtins))
+	names = append(names, twoButtonType)
 	entries, err := os.ReadDir(m.directory)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	for _, entry := range entries {
 		name, ok := strings.CutSuffix(entry.Name(), ".star")
-		if ok && entry.Type().IsRegular() && api.ValidAutomationID(name) && builtins[name] == nil {
+		if ok && entry.Type().IsRegular() && api.ValidAutomationID(name) && builtins[name] == nil && name != twoButtonType {
 			names = append(names, name)
 		}
 	}

@@ -339,15 +339,6 @@ function parameterField(type, key) {
     control.add(new Option("Off", "off"));
   } else {
     control = el("input", "");
-    if (type === "bilresa-two-button-lights") {
-      if (key === "brightness") {
-        Object.assign(control, { type: "number", min: "1", max: "100", placeholder: "1–100" });
-      } else if (key === "kelvin") {
-        control.placeholder = "4000 or warmest";
-        control.pattern = "warmest|[1-9][0-9]{3}|10000";
-        control.title = "Enter 1000 to 10000 kelvin or warmest";
-      }
-    }
   }
   control.required = true;
   control.dataset.key = key;
@@ -360,6 +351,12 @@ function postDraft(path, draft, signal) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(draft), signal,
   });
+}
+
+export function creationTypes(types) {
+  // Keep the old single-hold definition available for saved instances.
+  return types.filter(type => type !== "bilresa-two-button-lights" || !types.includes("bilresa-two-button"))
+    .map(type => ({ type, label: type === "bilresa-two-button" ? "BILRESA two-button lights" : type.replaceAll("-", " ") }));
 }
 
 function setupDetails(form, signal) {
@@ -382,6 +379,9 @@ function setupDetails(form, signal) {
   type.onchange = async () => {
     const current = ++version;
     params.replaceChildren();
+    if (type.value === "bilresa-two-button") {
+      params.append(el("p", "field-help", "Press On or Off to switch the lights. Hold On for bright light or Off for a warm night light."));
+    }
     error.hidden = true;
     save.disabled = true;
     try {
@@ -397,7 +397,7 @@ function setupDetails(form, signal) {
   };
   request("/types", { signal }).then(types => {
     if (signal.aborted) return;
-    type.replaceChildren(...types.map(value => new Option(value.replaceAll("-", " "), value)));
+    type.replaceChildren(...creationTypes(types).map(({ label, type }) => new Option(label, type)));
     return type.onchange();
   }).catch(e => {
     if (signal.aborted) return;

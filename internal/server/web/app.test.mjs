@@ -342,7 +342,15 @@ test("device relationships include all configured roles even before a firing", (
   assert.deepEqual(relationships([instance], "4"), []);
 });
 
-import { automationID, deviceChoices, parameterValue } from "./automations.mjs";
+import { automationID, creationTypes, deviceChoices, parameterValue } from "./automations.mjs";
+
+test("the two-button setup replaces the old configurable hold in the create menu", () => {
+  assert.deepEqual(creationTypes(["button-power", "bilresa-two-button", "bilresa-two-button-lights", "custom"]), [
+    { type: "button-power", label: "button power" },
+    { type: "bilresa-two-button", label: "BILRESA two-button lights" },
+    { type: "custom", label: "custom" },
+  ]);
+});
 
 test("the picker groups endpoints by node and preserves saved selectors", () => {
   const role = { device: "Den Light", node_id: "1", endpoint: 1, capabilities: ["power.on", "brightness.set"], error: "Offline" };

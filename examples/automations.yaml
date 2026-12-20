@@ -1,31 +1,10 @@
 automations:
-  - id: bedroom-on
-    name: Bedroom on
-    type: button-power
-    parameters: {power: "on"}
+  - id: bedroom-lights
+    name: Bedroom lights
+    type: bilresa-two-button
     inputs:
-      button: [{device: "Bedroom Remote", endpoint: 1}]
-      targets: [{device: "Bedroom Light", endpoint: 1}]
-  - id: bedroom-bright
-    name: Bedroom bright
-    type: bilresa-two-button-lights
-    parameters: {brightness: 100, kelvin: 4000}
-    inputs:
-      button: [{device: "Bedroom Remote", endpoint: 1}]
-      targets: [{device: "Bedroom Light", endpoint: 1}]
-  - id: bedroom-off
-    name: Bedroom off
-    type: button-power
-    parameters: {power: "off"}
-    inputs:
-      button: [{device: "Bedroom Remote", endpoint: 2}]
-      targets: [{device: "Bedroom Light", endpoint: 1}]
-  - id: bedroom-night
-    name: Bedroom night
-    type: bilresa-two-button-lights
-    parameters: {brightness: 1, kelvin: warmest}
-    inputs:
-      button: [{device: "Bedroom Remote", endpoint: 2}]
+      on_button: [{device: "Bedroom Remote", endpoint: 1}]
+      off_button: [{device: "Bedroom Remote", endpoint: 2}]
       targets: [{device: "Bedroom Light", endpoint: 1}]
   - id: study-wheel
     name: Study wheel

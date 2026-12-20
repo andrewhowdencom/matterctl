@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -89,12 +90,23 @@ func LoadPrograms(ctx context.Context, directory string, legacy []Config, path s
 	return set, nil
 }
 
+// Bundle the two-button definition so upgrades keep installed single-button
+// presets working without replacing any operator-owned files.
+//
+//go:embed bilresa-two-button.star
+var twoButtonSource []byte
+
+const twoButtonType = "bilresa-two-button"
+
 // Native definitions use the same input and subscription functions as scripts.
 var builtins = map[string]func(*Engine) error{
 	"button-power": (*Engine).buttonPower,
 }
 
 func definition(directory, name string) ([]byte, error) {
+	if name == twoButtonType {
+		return twoButtonSource, nil
+	}
 	if builtins[name] != nil {
 		return nil, nil
 	}

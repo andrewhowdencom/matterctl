@@ -192,3 +192,59 @@ func TestInvalidBindingsDocuments(t *testing.T) {
 		}
 	}
 }
+
+func TestTwoButtonSetup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "automations.yaml")
+	m := emptyManager(t, path)
+	m.directory = t.TempDir()
+	types, err := m.AutomationTypes(t.Context())
+	if err != nil || !slices.Contains(types, "bilresa-two-button") {
+		t.Fatalf("bundled types: %v %v", types, err)
+	}
+	draft := api.AutomationDraft{ID: "room", Type: "bilresa-two-button"}
+	preview, err := m.PreviewAutomation(t.Context(), draft)
+	if err != nil || len(preview.Missing) != 0 || len(preview.Bindings) != 3 {
+		t.Fatalf("expected only button and light bindings: %+v %v", preview, err)
+	}
+	inv := sampleInventoryData(false)
+	m.baseline.applyInventory(inv)
+	draft.Inputs = api.BindingInputs{
+		"on_button": {endpoint("2", 7)}, "off_button": {endpoint("2", 7)}, "targets": {endpoint("1", 1)},
+	}
+	if _, err := m.CreateAutomation(t.Context(), draft); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("same button for On and Off: %v", err)
+	}
+	draft.Inputs["off_button"] = []api.EndpointBinding{endpoint("2", 8)}
+	created, err := m.CreateAutomation(t.Context(), draft)
+	if err != nil || created.Status != "active" || created.Rules != 4 {
+		t.Fatalf("create: %+v %v", created, err)
+	}
+
+	set, err := LoadPrograms(t.Context(), m.directory, nil, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := set.Programs[0].Engine
+	engine.applyInventory(inv)
+	for _, tc := range []struct {
+		button uint16
+		event  uint32
+		want   []Action
+	}{
+		{7, 3, []Action{{Kind: "power", Value: "on"}}},
+		{8, 3, []Action{{Kind: "power", Value: "off"}}},
+		{7, 2, []Action{{Kind: "power", Value: "on"}, {Kind: "brightness", Value: int64(100)}, {Kind: "colour_temperature", Value: int64(4000)}}},
+		{8, 2, []Action{{Kind: "power", Value: "on"}, {Kind: "brightness", Value: int64(1)}, {Kind: "warmest_colour_temperature"}}},
+	} {
+		runs, err := engine.Feed(t.Context(), switchEvent(tc.button, tc.event, nil))
+		if err != nil || len(runs) != 1 || len(runs[0].Actions) != len(tc.want) {
+			t.Fatalf("button %d event %d: %+v %v", tc.button, tc.event, runs, err)
+		}
+		for i, want := range tc.want {
+			want.NodeID, want.Endpoint = "1", 1
+			if got := runs[0].Actions[i]; got != want {
+				t.Fatalf("button %d event %d: got %+v, want %+v", tc.button, tc.event, got, want)
+			}
+		}
+	}
+}

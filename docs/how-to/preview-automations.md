@@ -3,8 +3,21 @@
 Open **[Automations](http://localhost:8081/automations) → Add automation**
 to [create an instance](inspect-activity.md#add-an-automation). The service
 saves its ID, name, type, parameters and endpoints together in
-`automations.yaml` beside `history.db`. The built-in `button-power` type works
-without a definitions directory. Install additional types as `.star` files.
+`automations.yaml` beside `history.db`. Both `button-power` and
+`bilresa-two-button` work without a definitions directory. Install additional
+types as `.star` files.
+
+## Bind a BILRESA two-button switch
+
+Choose **BILRESA two-button lights** and select **Choose endpoints**.
+Choose the switch's On and Off buttons, then select the lights they control.
+A short press switches the lights on or off. Hold On for bright light or
+hold Off for a warm night light. Both presets are built in.
+
+Existing single-button rules keep their settings. If you replace them with
+one two-button automation, pause the old rules first so each press only
+triggers one action sequence. Keep the original
+`bilresa-two-button-lights.star` installed for saved long-press rules.
 
 ## Bind a button
 
@@ -80,7 +93,7 @@ configuration directory. Create instances in the browser or see the
 
 | Behaviour | Definition and bindings |
 | --- | --- |
-| Two buttons | Two built-in short-release instances and two [long-press presets](../../examples/bilresa-two-button-lights.star). One hold sets 100% and 4000 K. The other sets 1% at the warmest supported temperature. |
+| Two buttons | [One automation](../../internal/automation/bilresa-two-button.star) handles both buttons. Hold On for 100% at 4000 K or Off for 1% at the warmest supported temperature. |
 | Scroll wheel | [Wheel controls](../../examples/bilresa-scroll-wheel-lights.star) bind up, down and button for each of three groups. Each step changes hue by 12°, temperature by 150 K or brightness by five percentage points. Single click toggles each target. Double click sets night mode and hold restores bright light. |
 | Presence | [Presence](../../examples/den-presence.star) turns power on and off on occupancy transitions. Initial and reconnect snapshots only establish a baseline. The sensor controls the hold time. |
 | Combined example | [Alternative configuration](../../examples/combined.yaml) uses [den.star](../../examples/den.star) for a daytime preset on occupancy, brightness steps and immediate toggle. Avoid overlapping controls for the same gesture. |
@@ -106,10 +119,10 @@ to see the current assignments.
 task build
 ./bin/matterctl --config examples/config.yaml automation check
 ./bin/matterctl automation check
-./bin/matterctl automation watch bedroom-on
+./bin/matterctl automation watch bedroom-lights
 ./bin/matterctl event watch --output json > events.ndjson
 # Stop recording after pressing the button.
-./bin/matterctl automation replay bedroom-on events.ndjson --output json
+./bin/matterctl automation replay bedroom-lights events.ndjson --output json
 ```
 
 `check` validates registration and configuration without inventory. Pass

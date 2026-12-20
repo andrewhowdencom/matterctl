@@ -218,6 +218,12 @@ func (item *instance) editedInputs(edit api.BindingEdit) (api.BindingInputs, err
 // Keep existing selectors, including missing nodes. New selections must
 // identify compatible endpoints in the current inventory by node ID.
 func (item *instance) validateSelections(next *Engine, edit api.BindingEdit) error {
+	if next.config.Type == twoButtonType {
+		on, off := next.inputs["on_button"], next.inputs["off_button"]
+		if len(on) == 1 && len(off) == 1 && on[0] == off[0] {
+			return fmt.Errorf("%w: choose different buttons for On and Off", api.ErrInvalidRequest)
+		}
+	}
 	type selection struct {
 		role, device string
 		endpoint     uint16

@@ -38,9 +38,9 @@ attributes and confirms them with a fresh read. Numeric node and endpoint IDs
 remain available for disambiguation. Matter Server owns label persistence.
 
 The CLI reads `automations` from `automations.yaml`. Each ID
-instantiates either a built-in Go definition or a named Starlark file
-from the definition directory. The definition declares its endpoint roles,
-required capabilities, parameters and subscriptions. Both implementations
+instantiates a native Go definition, a bundled Starlark definition or a
+Starlark file from the definition directory. The definition declares its endpoint roles,
+required capabilities, parameters and subscriptions. All definitions
 plan actions against the configured references. Only the runtime executes
 those actions. The CLI uses the same evaluation path for watch and replay.
 
